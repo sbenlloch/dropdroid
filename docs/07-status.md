@@ -115,10 +115,28 @@ virtio-gpu surface's heap offset, and the page reads it from `HEAPU8` and
 `engine/patches/0002-wasmfb-display-backend.patch`; build recipe in
 `scripts/build-wasm-display.sh`.
 
-## ⏭ Next — Gate 2 (remaining steps)
+## ✅ Gate 2 · Step 3 — PASSED (2026-12-01): interactive graphical Linux in-browser
 
-1. **Input**: forward canvas pointer/keyboard → guest (virtio-input + a shared
-   input ring), making the console interactive and, later, Android touch-driven.
-2. **Android**: swap the guest for an arm64 Android GSI (slow, frontier — see
-   `docs/03`, `docs/06`). The display path is ready for it.
-3. **Product**: frame the canvas in the device UI (Phase 4).
+**Keyboard input works end-to-end.** Typed `uname -a` on the canvas and got
+`Linux (none) 6.6.63 … aarch64 GNU/Linux` back, rendered on the canvas — see
+[`images/gate2-interactive-uname.jpg`](images/gate2-interactive-uname.jpg). The
+full loop is 100% client-side: canvas `keydown` → shared-heap ring → `wasmfb`
+drain (on the QEMU pthread) → `virtio-keyboard` → guest VT → shell → `virtio-gpu`
+→ shared heap → canvas.
+
+- `ui/wasmfb.c` gained a single-producer/single-consumer **input ring** in shared
+  memory (`wasmfb_get_input()`), drained in `dpy_refresh` via
+  `qemu_input_event_send_key_qcode` / `qemu_input_queue_abs` / `_btn`. Keyboard +
+  absolute pointer (tablet) are wired; the page maps `KeyboardEvent.code` →
+  QKeyCode and writes guest-pixel pointer coords.
+- Guest kernel rebuilt with **`CONFIG_VIRTIO_INPUT`** (+ evdev) — the arm64
+  defconfig omitted it, so events had no driver. Recipe: `guest/virt-kernel.Dockerfile`.
+- Args add `-device virtio-keyboard-pci -device virtio-tablet-pci`.
+
+## ⏭ Next — Gate 2 → Gate 3
+
+1. **Android**: swap the Linux guest for an arm64 Android GSI (slow, frontier —
+   see `docs/03`, `docs/06`). Display + input paths are ready; pointer is wired as
+   an absolute tablet for touch.
+2. **Product (Phase 4)**: frame the canvas in the device UI (Pixel-class skin,
+   orientation, `wm size`/`density`), plus the APK drag-drop channel (Phase 3).

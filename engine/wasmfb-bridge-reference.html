@@ -28,6 +28,8 @@
         '-kernel', '/pack/Image',
         '-drive', 'file=/pack/rootfs.bin,format=raw,if=virtio',
         '-device', 'virtio-gpu-pci',
+        '-device', 'virtio-keyboard-pci',
+        '-device', 'virtio-tablet-pci',
         '-display', 'none',          // -> ui/wasmfb.c publishes the framebuffer
         '-serial', 'null',
         '-append', 'console=tty0 root=/dev/vda rootwait loglevel=8',
@@ -42,9 +44,57 @@
 
       log('loading engine…');
       initEmscriptenModule(Module).then(() => {
-        log('module resolved; starting framebuffer poll');
+        log('module resolved; starting framebuffer poll + input');
         startFbLoop();
+        startInput();
       }).catch((e) => log('module error: ' + e));
+
+      // ---- Input: write events into the shared ring drained by ui/wasmfb.c ----
+      // QKeyCode indices for this build (dumped from qapi-types-ui.h).
+      const QK = {
+        Enter:35, Backspace:21, Tab:22, Escape:8, Space:60,
+        Minus:19, Equal:20, BracketLeft:33, BracketRight:34, Backslash:48,
+        Semicolon:45, Quote:46, Backquote:47, Comma:56, Period:57, Slash:58,
+        Digit1:9, Digit2:10, Digit3:11, Digit4:12, Digit5:13, Digit6:14,
+        Digit7:15, Digit8:16, Digit9:17, Digit0:18,
+        KeyA:36,KeyB:53,KeyC:51,KeyD:38,KeyE:25,KeyF:39,KeyG:40,KeyH:41,KeyI:30,
+        KeyJ:42,KeyK:43,KeyL:44,KeyM:55,KeyN:54,KeyO:31,KeyP:32,KeyQ:23,KeyR:26,
+        KeyS:37,KeyT:27,KeyU:29,KeyV:52,KeyW:24,KeyX:50,KeyY:28,KeyZ:49,
+        ShiftLeft:1, ShiftRight:2, ControlLeft:5, ControlRight:6,
+        AltLeft:3, AltRight:4, CapsLock:61,
+      };
+      const RING_CAP = 512;
+      function startInput() {
+        let inputPtr = 0;
+        const getPtr = () => { try { return Module._wasmfb_get_input ? Module._wasmfb_get_input() : 0; } catch (e) { return 0; } };
+        function push(type, a, b, c) {
+          if (!inputPtr) inputPtr = getPtr();
+          if (!inputPtr) return;
+          const U32 = Module.HEAPU32, I32 = Module.HEAP32;
+          const base = inputPtr >> 2;
+          const head = Atomics.load(U32, base + 0);
+          const tail = Atomics.load(U32, base + 1);
+          if (((head + 1) >>> 0) % RING_CAP === tail % RING_CAP) return; // full
+          const slot = head % RING_CAP;
+          const ev = (inputPtr + 16 + slot * 16) >> 2;
+          I32[ev + 0] = type; I32[ev + 1] = a | 0; I32[ev + 2] = b | 0; I32[ev + 3] = c | 0;
+          Atomics.store(U32, base + 0, (head + 1) >>> 0);
+        }
+        const canvas = document.getElementById('canvas');
+        canvas.addEventListener('keydown', (e) => { const q = QK[e.code]; if (q !== undefined) { push(1, q, 1); e.preventDefault(); } });
+        canvas.addEventListener('keyup',   (e) => { const q = QK[e.code]; if (q !== undefined) { push(1, q, 0); e.preventDefault(); } });
+        function toGuest(e) {
+          const r = canvas.getBoundingClientRect();
+          const x = Math.max(0, Math.min(canvas.width  - 1, Math.round((e.clientX - r.left) * canvas.width  / r.width)));
+          const y = Math.max(0, Math.min(canvas.height - 1, Math.round((e.clientY - r.top)  * canvas.height / r.height)));
+          return { x, y };
+        }
+        canvas.addEventListener('mousemove', (e) => { const p = toGuest(e); push(2, p.x, p.y); });
+        canvas.addEventListener('mousedown', (e) => { const p = toGuest(e); push(2, p.x, p.y); push(3, 0, 1); canvas.focus(); });
+        canvas.addEventListener('mouseup',   (e) => { const p = toGuest(e); push(2, p.x, p.y); push(3, 0, 0); });
+        canvas.tabIndex = 0; canvas.focus();
+        canvas.addEventListener('click', () => canvas.focus());
+      }
 
       function startFbLoop() {
         let infoPtr = 0;

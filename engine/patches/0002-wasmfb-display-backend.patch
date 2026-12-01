@@ -1,9 +1,9 @@
 diff --git a/ui/wasmfb.c b/ui/wasmfb.c
 new file mode 100644
-index 0000000..2e4b092
+index 0000000..27a5532
 --- /dev/null
 +++ b/ui/wasmfb.c
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,170 @@
 +/*
 + * wasmfb — a minimal WebAssembly framebuffer display backend.
 + *
@@ -24,6 +24,7 @@ index 0000000..2e4b092
 +#include "qemu/osdep.h"
 +#include "ui/console.h"
 +#include "ui/surface.h"
++#include "ui/input.h"
 +
 +#ifdef __EMSCRIPTEN__
 +#include <emscripten.h>
@@ -48,6 +49,63 @@ index 0000000..2e4b092
 +uint32_t *wasmfb_get_info(void)
 +{
 +    return (uint32_t *)&wasmfb_info;
++}
++
++/*
++ * Input: a single-producer (JS main thread) / single-consumer (QEMU pthread)
++ * ring in shared memory. JS writes an event then bumps head; the pthread drains
++ * it from wasmfb_refresh() and injects via the QEMU input subsystem.
++ */
++#define WASMFB_RING 512
++typedef struct WasmfbEvent {
++    uint32_t type;   /* 1=key, 2=abs(move), 3=btn */
++    int32_t a;       /* key: qcode   abs: x   btn: button */
++    int32_t b;       /* key: down    abs: y   btn: down   */
++    int32_t c;       /* reserved */
++} WasmfbEvent;
++
++typedef struct WasmfbInputRing {
++    uint32_t head;   /* producer (JS) */
++    uint32_t tail;   /* consumer (C)  */
++    uint32_t cap;    /* = WASMFB_RING */
++    uint32_t _pad;
++    WasmfbEvent ev[WASMFB_RING];
++} WasmfbInputRing;
++
++static WasmfbInputRing wasmfb_input = { .cap = WASMFB_RING };
++
++EMSCRIPTEN_KEEPALIVE
++uint32_t *wasmfb_get_input(void)
++{
++    return (uint32_t *)&wasmfb_input;
++}
++
++static void wasmfb_drain_input(QemuConsole *con)
++{
++    uint32_t head = __atomic_load_n(&wasmfb_input.head, __ATOMIC_ACQUIRE);
++    while (wasmfb_input.tail != head) {
++        WasmfbEvent *e = &wasmfb_input.ev[wasmfb_input.tail % WASMFB_RING];
++        switch (e->type) {
++        case 1: /* key */
++            qemu_input_event_send_key_qcode(con, (QKeyCode)e->a, !!e->b);
++            qemu_input_event_sync();
++            break;
++        case 2: /* absolute move */
++            if (wasmfb_info.width && wasmfb_info.height) {
++                qemu_input_queue_abs(con, INPUT_AXIS_X, e->a, 0, wasmfb_info.width);
++                qemu_input_queue_abs(con, INPUT_AXIS_Y, e->b, 0, wasmfb_info.height);
++                qemu_input_event_sync();
++            }
++            break;
++        case 3: /* button */
++            qemu_input_queue_btn(con, INPUT_BUTTON_LEFT, !!e->b);
++            qemu_input_event_sync();
++            break;
++        default:
++            break;
++        }
++        __atomic_add_fetch(&wasmfb_input.tail, 1, __ATOMIC_SEQ_CST);
++    }
 +}
 +
 +static void wasmfb_publish(DisplaySurface *s)
@@ -86,7 +144,9 @@ index 0000000..2e4b092
 +
 +static void wasmfb_refresh(DisplayChangeListener *dcl)
 +{
-+    /* Pump the guest so virtio-gpu flushes its scanout into the surface. */
++    /* Inject any queued input, then pump the guest so virtio-gpu flushes its
++     * scanout into the surface. Both run on the QEMU pthread, as required. */
++    wasmfb_drain_input(dcl->con);
 +    graphic_hw_update(dcl->con);
 +}
 +
