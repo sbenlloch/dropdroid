@@ -1,0 +1,12 @@
+{
+  "id": "pixel-9",
+  "name": "Pixel 9 (class)",
+  "width": 1080,
+  "height": 2424,
+  "dpi": 422,
+  "cornerRadius": 52,
+  "safeInsets": { "top": 52, "bottom": 28, "left": 0, "right": 0 },
+  "defaultOrientation": "portrait",
+  "targetImage": "aosp-arm64-14",
+  "accent": "#4e8cff"
+}

@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+web/node_modules/
+
+# Build output
+dist/
+web/dist/
+*.tsbuildinfo
+
+# Engine build artifacts (large; built via scripts/)
+engine/build/
+*.wasm
+*.wasm.map
+# ...but keep committed prebuilt engine drops if we ever add them under web/public/engine/
+!web/public/engine/**/*.wasm
+
+# Guest images (large binaries, fetched/built, never committed raw)
+web/public/images/**/*.img
+web/public/images/**/*.qcow2
+web/public/images/**/*.iso
+*.sfs
+
+# OS / editor junk
+.DS_Store
+*.log
+.vite/
+.idea/
+.vscode/

@@ -1,0 +1,12 @@
+{
+  "id": "tablet",
+  "name": "7\" Tablet",
+  "width": 1200,
+  "height": 1920,
+  "dpi": 240,
+  "cornerRadius": 28,
+  "safeInsets": { "top": 16, "bottom": 16, "left": 16, "right": 16 },
+  "defaultOrientation": "landscape",
+  "targetImage": "aosp-arm64-12",
+  "accent": "#ff8a3d"
+}

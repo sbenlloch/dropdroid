@@ -1,0 +1,130 @@
+import "./style.css";
+import { DEVICE_PROFILES, getProfile } from "./devices";
+import type { Orientation } from "./devices/types";
+import { DeviceFrame } from "./ui/device-frame";
+import { Console } from "./ui/console";
+import { MockEngine } from "./engine/mock";
+import type { GuestEngine } from "./engine/types";
+
+// Phase 0 uses the mock engine. Swap to QemuEngine once the WASM engine builds.
+const engine: GuestEngine = new MockEngine();
+
+const app = document.getElementById("app")!;
+app.innerHTML = `
+  <header class="topbar">
+    <div class="brand">🤖 WebDroid <span class="tag">mock preview</span></div>
+    <div class="controls">
+      <label>Device
+        <select id="device"></select>
+      </label>
+      <label>Orientation
+        <select id="orientation">
+          <option value="portrait">Portrait</option>
+          <option value="landscape">Landscape</option>
+        </select>
+      </label>
+      <button id="boot">Boot</button>
+    </div>
+  </header>
+  <main class="stage">
+    <div id="frameHost" class="frame-host">
+      <div id="dropHint" class="drop-hint">Boot, then drag an <b>.apk</b> here</div>
+    </div>
+    <aside id="consoleHost" class="console-host"></aside>
+  </main>
+  <footer class="statusbar" id="status">Idle — pick a device and press Boot.
+    This is a simulated guest (Phase 0). See docs/ for the real-engine roadmap.</footer>
+`;
+
+const deviceSel = document.getElementById("device") as HTMLSelectElement;
+const orientationSel = document.getElementById("orientation") as HTMLSelectElement;
+const bootBtn = document.getElementById("boot") as HTMLButtonElement;
+const frameHost = document.getElementById("frameHost") as HTMLDivElement;
+const dropHint = document.getElementById("dropHint") as HTMLDivElement;
+const consoleHost = document.getElementById("consoleHost") as HTMLDivElement;
+const status = document.getElementById("status") as HTMLDivElement;
+
+for (const p of DEVICE_PROFILES) {
+  const o = document.createElement("option");
+  o.value = p.id;
+  o.textContent = p.name;
+  deviceSel.appendChild(o);
+}
+
+const con = new Console();
+consoleHost.appendChild(con.el);
+
+let frame = new DeviceFrame(getProfile(deviceSel.value));
+frameHost.appendChild(frame.el);
+let booted = false;
+
+function setStatus(msg: string): void {
+  status.textContent = msg;
+}
+
+function syncOrientationControl(): void {
+  orientationSel.value = frame.getOrientation();
+}
+
+deviceSel.addEventListener("change", () => {
+  const profile = getProfile(deviceSel.value);
+  frame.el.remove();
+  frame = new DeviceFrame(profile);
+  frameHost.insertBefore(frame.el, dropHint);
+  syncOrientationControl();
+  booted = false;
+  con.clear();
+  setStatus(`Selected ${profile.name} (${profile.width}×${profile.height} @ ${profile.dpi}dpi). Press Boot.`);
+});
+
+orientationSel.addEventListener("change", () => {
+  const o = orientationSel.value as Orientation;
+  frame.setOrientation(o);
+  if (booted) engine.setOrientation(o);
+});
+
+bootBtn.addEventListener("click", async () => {
+  const profile = getProfile(deviceSel.value);
+  bootBtn.disabled = true;
+  dropHint.style.display = "none";
+  con.clear();
+  setStatus(`Booting ${profile.name} …`);
+  try {
+    frame.setOrientation(orientationSel.value as Orientation);
+    await engine.boot(profile, frame.canvas, con.log);
+    booted = true;
+    setStatus(`${profile.name} running (${engine.kind}). Drag an .apk onto the screen.`);
+  } catch (e) {
+    setStatus(`Boot failed: ${(e as Error).message}`);
+  } finally {
+    bootBtn.disabled = false;
+  }
+});
+
+// --- drag & drop APK ---
+["dragenter", "dragover"].forEach((ev) =>
+  frameHost.addEventListener(ev, (e) => {
+    e.preventDefault();
+    frameHost.classList.add("dragging");
+  }),
+);
+["dragleave", "drop"].forEach((ev) =>
+  frameHost.addEventListener(ev, (e) => {
+    e.preventDefault();
+    frameHost.classList.remove("dragging");
+  }),
+);
+
+frameHost.addEventListener("drop", async (e) => {
+  const file = e.dataTransfer?.files?.[0];
+  if (!file) return;
+  if (!booted) {
+    setStatus("Boot the device first, then drop the APK.");
+    return;
+  }
+  setStatus(`Installing ${file.name} …`);
+  const res = await engine.installApk(file, con.log);
+  setStatus(res.ok ? `Installed: ${res.detail}` : `Install failed: ${res.detail}`);
+});
+
+syncOrientationControl();

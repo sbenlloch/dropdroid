@@ -1,0 +1,28 @@
+name: build-web
+
+# Builds the static frontend. (Deploy target TBD — note: the site needs COOP/COEP
+# headers for SharedArrayBuffer, so a host with header support is required; plain
+# GitHub Pages can't set them. See docs/06-limits-and-risks.md.)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci || npm install
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist

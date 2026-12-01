@@ -1,0 +1,12 @@
+{
+  "id": "compact",
+  "name": "Compact phone",
+  "width": 720,
+  "height": 1280,
+  "dpi": 320,
+  "cornerRadius": 36,
+  "safeInsets": { "top": 24, "bottom": 20, "left": 0, "right": 0 },
+  "defaultOrientation": "portrait",
+  "targetImage": "aosp-arm64-12",
+  "accent": "#3ddc84"
+}

@@ -1,0 +1,5 @@
+# Netlify / Cloudflare Pages: enable cross-origin isolation so SharedArrayBuffer
+# (required by the QEMU-WASM engine's threads) is available.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
