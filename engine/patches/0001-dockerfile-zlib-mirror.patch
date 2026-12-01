@@ -1,0 +1,14 @@
+Subject: [PATCH] Dockerfile: fetch zlib from GitHub instead of zlib.net
+
+zlib.net only serves the current release at its root and 404s older versions
+(zlib-1.3.1.tar.xz is gone), which breaks the toolchain image build. Fetch the
+pinned version from the madler/zlib GitHub release assets, which keep tagged
+tarballs permanently.
+
+--- a/Dockerfile
++++ b/Dockerfile
+@@ zlib-emscripten-dev
+ RUN mkdir -p /zlib
+-RUN curl -Ls https://zlib.net/zlib-$ZLIB_VERSION.tar.xz | tar xJC /zlib --strip-components=1
++RUN curl -Ls https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.xz | tar xJC /zlib --strip-components=1
+ WORKDIR /zlib

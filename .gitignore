@@ -20,6 +20,9 @@ web/public/images/**/*.qcow2
 web/public/images/**/*.iso
 *.sfs
 
+# Local engine build workspace (huge; never committed — the fork lives in a submodule)
+.build/
+
 # OS / editor junk
 .DS_Store
 *.log

@@ -51,9 +51,25 @@ machine (`virt`), CPU (`cortex-a72`), RAM, `-kernel`/`-drive`, virtio devices,
 and the control + 9p channels. Exact option surface is pinned once the first
 successful Alpine boot (Gate 1) lands.
 
+## Reality notes (discovered in Phase 1)
+
+- **BuildKit is mandatory.** The engine `Dockerfile` uses `# syntax=docker/dockerfile:1.5`,
+  `RUN <<EOF` heredocs and `COPY --link` — the legacy builder fails. Install
+  `docker buildx` first (see the header of `scripts/build-wasm.sh`).
+- **Toolchain image is heavy.** It compiles zlib, libffi, glib and pixman under
+  emscripten (`emscripten/emsdk:3.1.50`). First build is slow; cached after.
+- **Gate 1 uses the `raspi3ap` example**, not Alpine: it boots a real **AArch64
+  Linux (Raspberry Pi kernel + busybox)** via `-M raspi3ap -nographic`, over a
+  **serial console** piped to `xterm-pty`. This is the lowest-risk proof that the
+  AArch64 TCG→Wasm engine runs in-browser. Graphics (virtio-gpu) come in Phase 2
+  with `-M virt` for Android.
+- Artifacts per target: `out.js` (emscripten glue, = `qemu-system-aarch64`),
+  `*.wasm`, `*.worker.js`, plus a file-packager `.data` bundling the guest
+  (`load.js` created by `tools/file_packager.py`).
+
 ## Verification (Gate 1)
 
-Boot **Alpine arm64** to a shell in a browser tab:
-- no cross-origin-isolation errors in the console,
-- `SharedArrayBuffer` available,
-- virtio-gpu renders, keyboard input echoes in the guest shell.
+Boot the `raspi3ap` AArch64 Linux to a `/ #` busybox shell in a browser tab:
+- page is **cross-origin isolated** (no COOP/COEP errors; `SharedArrayBuffer` OK),
+- kernel log streams in the terminal and reaches a shell prompt,
+- typed commands echo and run in the guest.

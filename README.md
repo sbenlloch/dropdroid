@@ -73,9 +73,10 @@ The engine and a real guest arrive in Phases 1–2 — see the roadmap in
 
 ## Roadmap (gated)
 
-0. **Scaffold & docs** ✅ (you are here)
-1. **Gate 1:** boot Alpine arm64 in-browser (prove the engine)
-2. **Gate 2:** boot real ARM Android to a touch-responsive launcher (the crux)
+0. **Scaffold & docs** ✅
+1. **Gate 1:** boot a real AArch64 Linux in-browser (prove the engine) ✅ —
+   see [`docs/07-status.md`](docs/07-status.md)
+2. **Gate 2:** boot real ARM Android to a touch-responsive launcher (the crux) ⏭ (you are here)
 3. APK drag-and-drop install + persistence
 4. Device profiles, skins, orientation
 5. Stretch: newer Android, GPU accel, audio, boot snapshots
