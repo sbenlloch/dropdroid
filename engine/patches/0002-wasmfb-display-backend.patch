@@ -1,0 +1,157 @@
+diff --git a/ui/wasmfb.c b/ui/wasmfb.c
+new file mode 100644
+index 0000000..2e4b092
+--- /dev/null
++++ b/ui/wasmfb.c
+@@ -0,0 +1,110 @@
++/*
++ * wasmfb — a minimal WebAssembly framebuffer display backend.
++ *
++ * Problem: QEMU-WASM runs QEMU's main loop on a pthread (PROXY_TO_PTHREAD) and
++ * yields via ASYNCIFY. The emscripten SDL2 port wants to own the main browser
++ * thread, which freezes the page. VNC/GTK/Cocoa don't apply in a static page.
++ *
++ * Solution: the whole wasm heap is a SharedArrayBuffer (because -pthread), so a
++ * DisplayChangeListener running on the QEMU pthread just needs to publish the
++ * virtio-gpu scanout surface's heap offset + geometry into a small static info
++ * block. The main browser thread reads that block from the shared heap and
++ * copies the pixels straight onto a 2D <canvas> (putImageData). No SDL, no GL,
++ * no main-loop ownership — it fits the pthread model exactly.
++ *
++ * This backend is wired in via the `-display none` path on emscripten builds
++ * (see ui/console.c qemu_display_init), so no new DisplayType / QAPI changes.
++ */
++#include "qemu/osdep.h"
++#include "ui/console.h"
++#include "ui/surface.h"
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++
++/* Layout kept in sync with the JS bridge (test-gpu/htdocs/fb.html). */
++typedef struct WasmfbInfo {
++    uint32_t magic;       /* 0x57465231 "WFR1" once a surface is published */
++    uint32_t generation;  /* bumped on every switch/update (atomic)         */
++    uint32_t data;        /* wasm heap offset of pixel data                 */
++    uint32_t width;
++    uint32_t height;
++    uint32_t stride;      /* bytes per row                                  */
++    uint32_t format;      /* pixman_format_code_t                           */
++    uint32_t bpp;         /* bits per pixel                                 */
++} WasmfbInfo;
++
++static WasmfbInfo wasmfb_info;
++static DisplaySurface *wasmfb_surface;
++
++/* Called once from JS (main thread) to locate the shared info block. */
++EMSCRIPTEN_KEEPALIVE
++uint32_t *wasmfb_get_info(void)
++{
++    return (uint32_t *)&wasmfb_info;
++}
++
++static void wasmfb_publish(DisplaySurface *s)
++{
++    if (s) {
++        wasmfb_info.data   = (uint32_t)(uintptr_t)surface_data(s);
++        wasmfb_info.width  = surface_width(s);
++        wasmfb_info.height = surface_height(s);
++        wasmfb_info.stride = surface_stride(s);
++        wasmfb_info.format = surface_format(s);
++        wasmfb_info.bpp    = surface_bits_per_pixel(s);
++        wasmfb_info.magic  = 0x57465231u;
++    } else {
++        wasmfb_info.width = 0;
++        wasmfb_info.height = 0;
++    }
++    __atomic_add_fetch(&wasmfb_info.generation, 1, __ATOMIC_SEQ_CST);
++}
++
++static void wasmfb_gfx_switch(DisplayChangeListener *dcl,
++                              DisplaySurface *new_surface)
++{
++    wasmfb_surface = new_surface;
++    wasmfb_publish(new_surface);
++}
++
++static void wasmfb_gfx_update(DisplayChangeListener *dcl,
++                              int x, int y, int w, int h)
++{
++    /* pixman may reallocate the backing store; re-read the pointer. */
++    if (wasmfb_surface) {
++        wasmfb_info.data = (uint32_t)(uintptr_t)surface_data(wasmfb_surface);
++    }
++    __atomic_add_fetch(&wasmfb_info.generation, 1, __ATOMIC_SEQ_CST);
++}
++
++static void wasmfb_refresh(DisplayChangeListener *dcl)
++{
++    /* Pump the guest so virtio-gpu flushes its scanout into the surface. */
++    graphic_hw_update(dcl->con);
++}
++
++static const DisplayChangeListenerOps wasmfb_ops = {
++    .dpy_name       = "wasmfb",
++    .dpy_refresh    = wasmfb_refresh,
++    .dpy_gfx_update = wasmfb_gfx_update,
++    .dpy_gfx_switch = wasmfb_gfx_switch,
++};
++
++static DisplayChangeListener wasmfb_dcl = {
++    .ops = &wasmfb_ops,
++};
++
++void wasmfb_init(DisplayState *ds);
++void wasmfb_init(DisplayState *ds)
++{
++    /* Bind to the first console (the virtio-gpu scanout on -M virt). If it does
++     * not exist yet, register binds to active_console and tracks its surface. */
++    wasmfb_dcl.con = qemu_console_lookup_by_index(0);
++    register_displaychangelistener(&wasmfb_dcl);
++}
++
++#else /* !__EMSCRIPTEN__ : keep the translation unit non-empty for native */
++void wasmfb_init(DisplayState *ds);
++void wasmfb_init(DisplayState *ds) { (void)ds; }
++#endif
+diff --git a/include/qemu/osdep.h b/include/qemu/osdep.h
+index 4e0e091..6b7c4f0 100644
+--- a/include/qemu/osdep.h
++++ b/include/qemu/osdep.h
+@@ -788,7 +788,7 @@ static inline int platform_does_not_support_system(const char *command)
+ /**
+  * If the load average was unobtainable, -1 is returned
+  */
+-#ifndef HAVE_GETLOADAVG_FUNCTION
++#if !defined(HAVE_GETLOADAVG_FUNCTION) && !defined(__EMSCRIPTEN__)
+ static inline int getloadavg(double loadavg[], int nelem)
+ {
+     return -1;
+diff --git a/ui/console.c b/ui/console.c
+index 7db921e..ef0fc38 100644
+--- a/ui/console.c
++++ b/ui/console.c
+@@ -1671,6 +1671,11 @@ void qemu_display_init(DisplayState *ds, DisplayOptions *opts)
+ {
+     assert(opts->type < DISPLAY_TYPE__MAX);
+     if (opts->type == DISPLAY_TYPE_NONE) {
++#ifdef __EMSCRIPTEN__
++        /* Publish the framebuffer to the browser canvas (see ui/wasmfb.c). */
++        extern void wasmfb_init(DisplayState *ds);
++        wasmfb_init(ds);
++#endif
+         return;
+     }
+     assert(dpys[opts->type] != NULL);
+diff --git a/ui/meson.build b/ui/meson.build
+index 0ccb338..e7571fb 100644
+--- a/ui/meson.build
++++ b/ui/meson.build
+@@ -17,6 +17,7 @@ system_ss.add(files(
+   'ui-hmp-cmds.c',
+   'ui-qmp-cmds.c',
+   'util.c',
++  'wasmfb.c',
+ ))
+ system_ss.add(when: pixman, if_true: files('console-vc.c'), if_false: files('console-vc-stubs.c'))
+ if dbus_display

@@ -98,9 +98,27 @@ compiles/links to WASM (spike). **The only remaining unknown is the browser-side
 canvas plumbing** (SDL → OffscreenCanvas → `<canvas>`), which needs Chrome to
 verify.
 
+## ✅ Gate 2 · Step 2 — PASSED (2026-12-01): framebuffer renders to `<canvas>`
+
+**A real ARM64 Linux framebuffer is drawn to an HTML `<canvas>` in the browser,
+100% client-side, with the page fully responsive.** See
+[`images/gate2-wasmfb-display.jpg`](images/gate2-wasmfb-display.jpg): the `-M virt`
+guest's virtio-gpu console (four Tux logos, kernel boot log, `Run /bin/init`,
+`Please press Enter…`) rendered pixel-for-pixel.
+
+SDL under qemu-wasm froze the page (emscripten SDL2 wants the main thread; QEMU's
+loop runs on a pthread). The fix is a **custom `wasmfb` display backend** that
+exploits the shared-memory heap: a `DisplayChangeListener` publishes the
+virtio-gpu surface's heap offset, and the page reads it from `HEAPU8` and
+`putImageData`s it — no SDL, no GL. Full write-up and the "why" in
+[`docs/09-display-blocker.md`](09-display-blocker.md); engine changes in
+`engine/patches/0002-wasmfb-display-backend.patch`; build recipe in
+`scripts/build-wasm-display.sh`.
+
 ## ⏭ Next — Gate 2 (remaining steps)
 
-Boot a real **ARM Android** to an interactive launcher in-browser. Requires
-moving from `-M raspi3ap -nographic` (serial) to `-M virt` + **virtio-gpu**
-(graphical framebuffer → canvas) + virtio-input, and an arm64 Android image
-(start with Android 10–12 GSI). See `docs/03-android-image.md`.
+1. **Input**: forward canvas pointer/keyboard → guest (virtio-input + a shared
+   input ring), making the console interactive and, later, Android touch-driven.
+2. **Android**: swap the guest for an arm64 Android GSI (slow, frontier — see
+   `docs/03`, `docs/06`). The display path is ready for it.
+3. **Product**: frame the canvas in the device UI (Phase 4).

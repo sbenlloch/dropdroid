@@ -1,0 +1,105 @@
+<html>
+  <head>
+    <title>WebDroid — wasmfb (virtio-gpu → shared heap → canvas)</title>
+    <style>
+      body { background:#111; color:#ddd; font-family:system-ui, sans-serif; margin:0; padding:12px; }
+      #canvas { background:#000; border:1px solid #333; display:block; image-rendering:pixelated; }
+      #log { color:#9f9; font:12px monospace; white-space:pre-wrap; margin-top:8px; max-height:160px; overflow:auto; }
+      #stat { color:#9cf; font:12px monospace; margin:6px 0; }
+    </style>
+  </head>
+  <body>
+    <h3>Guest display via wasmfb (no SDL): virtio-gpu → shared heap → canvas</h3>
+    <div id="stat">starting…</div>
+    <canvas id="canvas" width="320" height="200" tabindex="0"></canvas>
+    <div id="log"></div>
+    <script src="./load.js"></script>
+    <script type="module">
+      import initEmscriptenModule from './out.js';
+      const logEl = document.getElementById('log');
+      const statEl = document.getElementById('stat');
+      const log = (m) => { logEl.textContent += m + "\n"; logEl.scrollTop = logEl.scrollHeight; };
+
+      window.Module = window.Module || {};
+      Module['arguments'] = [
+        '-nic', 'none',
+        '-M', 'virt', '-cpu', 'cortex-a57', '-m', '512M',
+        '-accel', 'tcg,tb-size=256', '-smp', '4',
+        '-kernel', '/pack/Image',
+        '-drive', 'file=/pack/rootfs.bin,format=raw,if=virtio',
+        '-device', 'virtio-gpu-pci',
+        '-display', 'none',          // -> ui/wasmfb.c publishes the framebuffer
+        '-serial', 'null',
+        '-append', 'console=tty0 root=/dev/vda rootwait loglevel=8',
+      ];
+      Module['print'] = (t) => log('[out] ' + t);
+      Module['printErr'] = (t) => log('[err] ' + t);
+      Module['onAbort'] = (t) => log('[ABORT] ' + t);
+      Module['mainScriptUrlOrBlob'] = location.origin + "/out.js";
+
+      const canvas = document.getElementById('canvas');
+      const ctx = canvas.getContext('2d');
+
+      log('loading engine…');
+      initEmscriptenModule(Module).then(() => {
+        log('module resolved; starting framebuffer poll');
+        startFbLoop();
+      }).catch((e) => log('module error: ' + e));
+
+      function startFbLoop() {
+        let infoPtr = 0;
+        let lastGen = -1;
+        let imgData = null, imgW = 0, imgH = 0;
+
+        function getInfoPtr() {
+          try { return Module._wasmfb_get_info ? Module._wasmfb_get_info() : 0; }
+          catch (e) { return 0; }
+        }
+
+        function frame() {
+          if (!infoPtr) infoPtr = getInfoPtr();
+          if (infoPtr) {
+            const U32 = Module.HEAPU32;           // may change on heap growth
+            const base = infoPtr >> 2;
+            const magic = U32[base + 0];
+            const gen   = U32[base + 1];
+            const data  = U32[base + 2];
+            const w     = U32[base + 3];
+            const h     = U32[base + 4];
+            const stride= U32[base + 5];
+            if (magic === 0x57465231 && w > 0 && h > 0 && data) {
+              if (gen !== lastGen) {
+                lastGen = gen;
+                if (w !== imgW || h !== imgH) {
+                  canvas.width = w; canvas.height = h;
+                  imgData = ctx.createImageData(w, h);
+                  imgW = w; imgH = h;
+                }
+                const u8 = Module.HEAPU8;
+                const d = imgData.data;
+                for (let y = 0; y < h; y++) {
+                  let src = data + y * stride;
+                  let dst = y * w * 4;
+                  for (let x = 0; x < w; x++) {
+                    // pixman x8r8g8b8 little-endian in memory = B,G,R,X
+                    d[dst]     = u8[src + 2];
+                    d[dst + 1] = u8[src + 1];
+                    d[dst + 2] = u8[src];
+                    d[dst + 3] = 255;
+                    src += 4; dst += 4;
+                  }
+                }
+                ctx.putImageData(imgData, 0, 0);
+                statEl.textContent = `frame gen=${gen}  ${w}×${h} stride=${stride}`;
+              }
+            } else {
+              statEl.textContent = `waiting for surface… (magic=0x${magic.toString(16)} ${w}×${h})`;
+            }
+          }
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      }
+    </script>
+  </body>
+</html>
