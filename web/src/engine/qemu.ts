@@ -3,34 +3,216 @@ import type { GuestEngine, InstallResult, LogFn } from "./types";
 
 /**
  * Real engine: qemu-system-aarch64 compiled to WebAssembly (fork of
- * ktock/qemu-wasm). NOT implemented yet — this is the Phase 1/2 target.
+ * ktock/qemu-wasm) with our custom `wasmfb` display/input backend.
  *
- * Intended responsibilities:
- *   - load web/public/engine/qemu-system-aarch64.wasm in a Worker
- *   - configure -M virt -cpu cortex-a72, virtio-{blk,gpu,input,9p,serial}
- *   - range-fetch the guest image; writes → IndexedDB overlay (storage.ts)
- *   - present virtio-gpu frames to the canvas; forward pointer/keyboard
- *   - APK install via virtio-9p share + `pm install` over the control channel
+ * The engine is a prebuilt drop in /engine/ (served from web/public/engine/,
+ * git-ignored — build with scripts/build-wasm-display.sh and copy the artifacts
+ * there: out.js, qemu-system-aarch64.{wasm,worker.js,data}, load.js).
  *
- * See docs/02-engine-build.md and docs/01-architecture.md.
+ * Display/input do NOT use SDL (which deadlocks under qemu-wasm's pthread model).
+ * Instead ui/wasmfb.c publishes the virtio-gpu surface into the shared wasm heap;
+ * we read it here and putImageData() to the canvas, and push input events into a
+ * shared ring the guest drains. See docs/09-display-blocker.md.
  */
+
+const ENGINE_BASE = "/engine/";
+
+// QKeyCode indices for the current engine build (dumped from qapi-types-ui.h).
+const QK: Record<string, number> = {
+  Enter: 35, Backspace: 21, Tab: 22, Escape: 8, Space: 60,
+  Minus: 19, Equal: 20, BracketLeft: 33, BracketRight: 34, Backslash: 48,
+  Semicolon: 45, Quote: 46, Backquote: 47, Comma: 56, Period: 57, Slash: 58,
+  Digit1: 9, Digit2: 10, Digit3: 11, Digit4: 12, Digit5: 13, Digit6: 14,
+  Digit7: 15, Digit8: 16, Digit9: 17, Digit0: 18,
+  KeyA: 36, KeyB: 53, KeyC: 51, KeyD: 38, KeyE: 25, KeyF: 39, KeyG: 40, KeyH: 41,
+  KeyI: 30, KeyJ: 42, KeyK: 43, KeyL: 44, KeyM: 55, KeyN: 54, KeyO: 31, KeyP: 32,
+  KeyQ: 23, KeyR: 26, KeyS: 37, KeyT: 27, KeyU: 29, KeyV: 52, KeyW: 24, KeyX: 50,
+  KeyY: 28, KeyZ: 49,
+  ShiftLeft: 1, ShiftRight: 2, ControlLeft: 5, ControlRight: 6,
+  AltLeft: 3, AltRight: 4, CapsLock: 61,
+};
+const RING_CAP = 512;
+
+function loadClassicScript(src: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = () => resolve();
+    s.onerror = () => reject(new Error(`failed to load ${src}`));
+    document.head.appendChild(s);
+  });
+}
+
 export class QemuEngine implements GuestEngine {
   readonly kind = "qemu-wasm" as const;
 
-  async boot(_profile: DeviceProfile, _canvas: HTMLCanvasElement, log: LogFn): Promise<void> {
-    log("[qemu] engine not built yet — see docs/02-engine-build.md");
-    throw new Error("QemuEngine.boot not implemented (Phase 1/2).");
+  private module: any = null;
+  private canvas: HTMLCanvasElement | null = null;
+  private ctx: CanvasRenderingContext2D | null = null;
+  private raf = 0;
+  private cleanup: Array<() => void> = [];
+
+  async boot(profile: DeviceProfile, canvas: HTMLCanvasElement, log: LogFn): Promise<void> {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+
+    const Module: any = ((window as any).Module = (window as any).Module || {});
+    Module.locateFile = (p: string) => ENGINE_BASE + p;
+    Module.mainScriptUrlOrBlob = location.origin + ENGINE_BASE + "out.js";
+    Module.print = (t: string) => log(t);
+    Module.printErr = (t: string) => log("[err] " + t);
+    Module.onAbort = (t: string) => log("[ABORT] " + t);
+    Module.arguments = [
+      "-nic", "none",
+      "-M", "virt", "-cpu", "cortex-a57", "-m", "512M",
+      "-accel", "tcg,tb-size=256", "-smp", "4",
+      "-kernel", "/pack/Image",
+      "-drive", "file=/pack/rootfs.bin,format=raw,if=virtio",
+      "-device", "virtio-gpu-pci",
+      "-device", "virtio-keyboard-pci",
+      "-device", "virtio-tablet-pci",
+      "-display", "none",
+      "-serial", "null",
+      "-append", "console=tty0 root=/dev/vda rootwait loglevel=8",
+    ];
+
+    log(`[engine] loading qemu-system-aarch64 (wasmfb) for ${profile.name} …`);
+    // load.js registers the guest-image preload into Module.preRun.
+    await loadClassicScript(ENGINE_BASE + "load.js");
+    const mod = await import(/* @vite-ignore */ ENGINE_BASE + "out.js");
+    this.module = await mod.default(Module);
+    log("[engine] running — presenting framebuffer + input");
+
+    this.startFramebuffer();
+    this.startInput();
   }
 
-  async installApk(_file: File, _log: LogFn): Promise<InstallResult> {
-    throw new Error("QemuEngine.installApk not implemented (Phase 3).");
+  private startFramebuffer(): void {
+    const M = this.module;
+    let infoPtr = 0;
+    let lastGen = -1;
+    let img: ImageData | null = null;
+    let iw = 0, ih = 0;
+
+    const draw = () => {
+      if (!this.canvas || !this.ctx) return;
+      if (!infoPtr) {
+        try { infoPtr = M._wasmfb_get_info ? M._wasmfb_get_info() : 0; } catch { infoPtr = 0; }
+      }
+      if (infoPtr) {
+        const U32 = M.HEAPU32;
+        const base = infoPtr >> 2;
+        const magic = U32[base + 0];
+        const gen = U32[base + 1];
+        const data = U32[base + 2];
+        const w = U32[base + 3];
+        const h = U32[base + 4];
+        const stride = U32[base + 5];
+        if (magic === 0x57465231 && w > 0 && h > 0 && data && gen !== lastGen) {
+          lastGen = gen;
+          if (w !== iw || h !== ih) {
+            this.canvas.width = w;
+            this.canvas.height = h;
+            img = this.ctx.createImageData(w, h);
+            iw = w; ih = h;
+          }
+          const u8 = M.HEAPU8;
+          const d = img!.data;
+          for (let y = 0; y < h; y++) {
+            let src = data + y * stride;
+            let dst = y * w * 4;
+            for (let x = 0; x < w; x++) {
+              d[dst] = u8[src + 2];
+              d[dst + 1] = u8[src + 1];
+              d[dst + 2] = u8[src];
+              d[dst + 3] = 255;
+              src += 4; dst += 4;
+            }
+          }
+          this.ctx.putImageData(img!, 0, 0);
+        }
+      }
+      this.raf = requestAnimationFrame(draw);
+    };
+    this.raf = requestAnimationFrame(draw);
+  }
+
+  private startInput(): void {
+    const M = this.module;
+    const canvas = this.canvas!;
+    let inputPtr = 0;
+    const getPtr = () => {
+      try { return M._wasmfb_get_input ? M._wasmfb_get_input() : 0; } catch { return 0; }
+    };
+    const push = (type: number, a: number, b: number, c = 0) => {
+      if (!inputPtr) inputPtr = getPtr();
+      if (!inputPtr) return;
+      const U32 = M.HEAPU32 as Uint32Array, I32 = M.HEAP32 as Int32Array;
+      const base = inputPtr >> 2;
+      const head = Atomics.load(U32, base + 0);
+      const tail = Atomics.load(U32, base + 1);
+      if (((head + 1) >>> 0) % RING_CAP === tail % RING_CAP) return;
+      const slot = head % RING_CAP;
+      const ev = (inputPtr + 16 + slot * 16) >> 2;
+      I32[ev + 0] = type; I32[ev + 1] = a | 0; I32[ev + 2] = b | 0; I32[ev + 3] = c | 0;
+      Atomics.store(U32, base + 0, (head + 1) >>> 0);
+    };
+
+    const onKey = (down: boolean) => (e: KeyboardEvent) => {
+      const q = QK[e.code];
+      if (q !== undefined) { push(1, q, down ? 1 : 0); e.preventDefault(); }
+    };
+    const toGuest = (e: MouseEvent) => {
+      const r = canvas.getBoundingClientRect();
+      const x = Math.max(0, Math.min(canvas.width - 1, Math.round((e.clientX - r.left) * canvas.width / r.width)));
+      const y = Math.max(0, Math.min(canvas.height - 1, Math.round((e.clientY - r.top) * canvas.height / r.height)));
+      return { x, y };
+    };
+    const kd = onKey(true), ku = onKey(false);
+    const mm = (e: MouseEvent) => { const p = toGuest(e); push(2, p.x, p.y); };
+    const md = (e: MouseEvent) => { const p = toGuest(e); push(2, p.x, p.y); push(3, 0, 1); canvas.focus(); };
+    const mu = (e: MouseEvent) => { const p = toGuest(e); push(2, p.x, p.y); push(3, 0, 0); };
+
+    canvas.tabIndex = 0;
+    canvas.addEventListener("keydown", kd);
+    canvas.addEventListener("keyup", ku);
+    canvas.addEventListener("mousemove", mm);
+    canvas.addEventListener("mousedown", md);
+    canvas.addEventListener("mouseup", mu);
+    canvas.addEventListener("click", () => canvas.focus());
+    canvas.focus();
+
+    this.cleanup.push(() => {
+      canvas.removeEventListener("keydown", kd);
+      canvas.removeEventListener("keyup", ku);
+      canvas.removeEventListener("mousemove", mm);
+      canvas.removeEventListener("mousedown", md);
+      canvas.removeEventListener("mouseup", mu);
+    });
+  }
+
+  async installApk(file: File, log: LogFn): Promise<InstallResult> {
+    // APK install needs a booted Android guest + a control channel (Phase 3).
+    // The current guest is a minimal Linux (engine bring-up). Keep the APK bytes
+    // so the install path can consume them once the Android guest lands.
+    log(`[apk] received ${file.name} (${(file.size / 1048576).toFixed(1)} MB)`);
+    log("[apk] current guest is Linux (engine bring-up); Android guest + pm install is Phase 3.");
+    return { ok: false, detail: "needs Android guest (Phase 3) — see docs/05-apk-install.md" };
   }
 
   setOrientation(_o: Orientation): void {
-    /* real impl: issue guest rotation over control channel */
+    // Linux fbcon has a fixed orientation; the device frame rotates visually.
+    // Real guest rotation (Android `wm set-rotation`) lands with the Android guest.
   }
 
   dispose(): void {
-    /* real impl: terminate worker, flush overlay */
+    if (this.raf) cancelAnimationFrame(this.raf);
+    this.raf = 0;
+    this.cleanup.forEach((f) => f());
+    this.cleanup = [];
+    // The emscripten runtime has no clean teardown mid-run; a reload resets it.
+    this.module = null;
+    this.canvas = null;
+    this.ctx = null;
   }
 }

@@ -74,7 +74,7 @@ button:disabled { opacity: .5; cursor: default; }
     inset 0 0 0 1px rgba(255,255,255,.04);
   overflow: hidden;
 }
-.frame-screen { display: block; width: 100%; height: 100%; background: #000; }
+.frame-screen { display: block; width: 100%; height: 100%; background: #000; object-fit: contain; }
 
 .console-host { display: flex; min-height: 0; }
 .console {

@@ -133,10 +133,41 @@ drain (on the QEMU pthread) → `virtio-keyboard` → guest VT → shell → `vi
   defconfig omitted it, so events had no driver. Recipe: `guest/virt-kernel.Dockerfile`.
 - Args add `-device virtio-keyboard-pci -device virtio-tablet-pci`.
 
-## ⏭ Next — Gate 2 → Gate 3
+## ✅ Phase 4 · Product integration — DONE (2026-12-01): real engine in the device UI
 
-1. **Android**: swap the Linux guest for an arm64 Android GSI (slow, frontier —
-   see `docs/03`, `docs/06`). Display + input paths are ready; pointer is wired as
-   an absolute tablet for touch.
-2. **Product (Phase 4)**: frame the canvas in the device UI (Pixel-class skin,
-   orientation, `wm size`/`density`), plus the APK drag-drop channel (Phase 3).
+**The `wasmfb` engine is now wired into the product frontend** (`web/`). Picking a
+device (Pixel 9) and pressing **Boot** loads `qemu-system-aarch64` (wasmfb) and
+renders the live ARM64 guest **inside the Pixel 9 bezel**, 100% client-side, with
+keyboard + pointer forwarded from the framed canvas. Evidence:
+[`images/gate2-product-pixel9.jpg`](images/gate2-product-pixel9.jpg) — the boot
+console (Tux logos + kernel log) rendered, letterboxed in the portrait frame;
+GUEST LOG shows the engine running; status bar reads "Pixel 9 (class) running
+(qemu-wasm)".
+
+- `web/src/engine/qemu.ts` — real `QemuEngine implements GuestEngine`: loads
+  `/engine/{load.js,out.js,*.wasm,*.worker.js,*.data}`, runs the framebuffer rAF
+  loop (`_wasmfb_get_info` → BGRX→RGBA → `putImageData`) and the input ring
+  (`_wasmfb_get_input`, keydown/keyup/mouse → shared-heap ring). Ported from the
+  proven `.build/test-gpu/fb.html` bridge.
+- `web/src/main.ts` — auto-selects `QemuEngine` when the engine drop is present
+  under `/engine/` (HEAD probe); falls back to `MockEngine` otherwise (`?mock`
+  forces it). Device dropdown + orientation + APK drop already wired.
+- **Dev-server caveat (important):** Vite's **dev** server refuses to transform a
+  `/public` file as an ES module (`import('/engine/out.js')` fails with "This file
+  is in /public …"). The engine only loads from a **production build** — run
+  `npm run build && npm run preview` (preview serves `/public` statically; the
+  `@vite-ignore` runtime import then just fetches the static `out.js`). This is
+  also the real static-deployment path.
+- Engine drop (`web/public/engine/`, ~108 MB) is git-ignored — rebuild with
+  `scripts/build-wasm-display.sh` + the guest kernel/rootfs, then copy the five
+  artifacts in. The frontend source is committed; the binaries are not.
+
+## ⏭ Next — the remaining frontier
+
+1. **Android**: swap the Linux guest for an arm64 Android GSI (slow, big,
+   uncertain — the make-or-break gate; see `docs/03`, `docs/06`). The display +
+   input + device-frame + APK-drop plumbing is all ready and proven; the pointer
+   is wired as an absolute tablet for touch. `installApk()` returns a clear
+   "needs Android guest (Phase 3)" until the GSI boots.
+2. **Phase 3 APK channel**: once Android boots, inject the dropped APK over
+   virtio-9p/-blk and drive `pm install` (the drop UX is already in the product).

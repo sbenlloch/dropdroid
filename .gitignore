@@ -29,3 +29,6 @@ web/public/images/**/*.iso
 .vite/
 .idea/
 .vscode/
+
+# Prebuilt engine drop in the frontend is huge (built via scripts/, not committed)
+web/public/engine/

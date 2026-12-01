@@ -1,8 +1,9 @@
 # WebDroid — run ARM Android APKs in your browser
 
-> **Status: early / experimental (Phase 0 — scaffold).** This is a research-grade
-> project. Read ["Honest limits"](#honest-limits) before expecting it to run your
-> favorite app.
+> **Status: a real ARM64 guest boots & is interactive in-browser, framed in the
+> device UI (Phase 1–2 engine + Phase 4 product done); the Android-GSI swap is the
+> remaining frontier.** This is a research-grade project. Read
+> ["Honest limits"](#honest-limits) before expecting it to run your favorite app.
 
 WebDroid is a **100% static web app** (no backend, all compute in the browser)
 that aims to let you **drag & drop an APK and run it for real** on an emulated
@@ -65,20 +66,34 @@ approach.
 ```bash
 cd web
 npm install
-npm run dev      # mock UI runs without the engine (Phase 0)
+npm run dev                 # mock UI only — Vite's dev server can't serve the
+                            #   engine from /public as a module (see below)
+# To run the REAL engine (requires the engine drop in web/public/engine/):
+npm run build && npm run preview   # then open the printed URL, pick a device, Boot
 ```
 
-The engine and a real guest arrive in Phases 1–2 — see the roadmap in
-[`docs/00-feasibility.md`](docs/00-feasibility.md).
+**Why `preview`, not `dev`, for the real engine:** the WASM engine is a static
+drop under `web/public/engine/` loaded via a runtime `import()`. Vite's *dev*
+server refuses to transform `/public` files as ES modules, so the engine only
+loads from a production build (`preview` serves `/public` statically — which is
+also the real static-hosting path). Without the engine drop, the UI auto-falls
+back to the mock. See [`docs/07-status.md`](docs/07-status.md).
+
+The engine drop (5 files, ~108 MB) is git-ignored; build it with
+[`scripts/build-wasm-display.sh`](scripts/build-wasm-display.sh) and copy the
+artifacts into `web/public/engine/`.
 
 ## Roadmap (gated)
 
 0. **Scaffold & docs** ✅
-1. **Gate 1:** boot a real AArch64 Linux in-browser (prove the engine) ✅ —
-   see [`docs/07-status.md`](docs/07-status.md)
-2. **Gate 2:** boot real ARM Android to a touch-responsive launcher (the crux) ⏭ (you are here)
-3. APK drag-and-drop install + persistence
-4. Device profiles, skins, orientation
+1. **Gate 1:** boot a real AArch64 Linux in-browser (prove the engine) ✅
+2. **Gate 2:** graphical + interactive ARM64 guest in-browser (display + input,
+   the custom `wasmfb` backend — SDL doesn't work under qemu-wasm) ✅ —
+   see [`docs/07-status.md`](docs/07-status.md), [`docs/09-display-blocker.md`](docs/09-display-blocker.md)
+4. **Product:** real engine framed in the device UI (Pixel-class skin, dropdown,
+   orientation, boot console, APK drop zone) ✅
+3. **APK drag-and-drop install + persistence** ⏭ (needs the Android guest first)
+   · **Android GSI boot** ⏭ (the crux — slow/big/uncertain; you are here)
 5. Stretch: newer Android, GPU accel, audio, boot snapshots
 
 ## Licensing

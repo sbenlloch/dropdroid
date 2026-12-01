@@ -4,15 +4,26 @@ import type { Orientation } from "./devices/types";
 import { DeviceFrame } from "./ui/device-frame";
 import { Console } from "./ui/console";
 import { MockEngine } from "./engine/mock";
+import { QemuEngine } from "./engine/qemu";
 import type { GuestEngine } from "./engine/types";
 
-// Phase 0 uses the mock engine. Swap to QemuEngine once the WASM engine builds.
-const engine: GuestEngine = new MockEngine();
+// Use the real QEMU-WASM engine when its prebuilt drop is present under /engine/;
+// otherwise fall back to the mock so the UI still demos. `?mock` forces the mock.
+async function enginePresent(): Promise<boolean> {
+  if (new URLSearchParams(location.search).has("mock")) return false;
+  try {
+    const r = await fetch("/engine/out.js", { method: "HEAD" });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+const engine: GuestEngine = (await enginePresent()) ? new QemuEngine() : new MockEngine();
 
 const app = document.getElementById("app")!;
 app.innerHTML = `
   <header class="topbar">
-    <div class="brand">🤖 WebDroid <span class="tag">mock preview</span></div>
+    <div class="brand">🤖 WebDroid <span class="tag">${engine.kind === "qemu-wasm" ? "ARM64 · wasmfb" : "mock preview"}</span></div>
     <div class="controls">
       <label>Device
         <select id="device"></select>
@@ -32,8 +43,11 @@ app.innerHTML = `
     </div>
     <aside id="consoleHost" class="console-host"></aside>
   </main>
-  <footer class="statusbar" id="status">Idle — pick a device and press Boot.
-    This is a simulated guest (Phase 0). See docs/ for the real-engine roadmap.</footer>
+  <footer class="statusbar" id="status">${
+    engine.kind === "qemu-wasm"
+      ? "Idle — pick a device and press Boot to run a real ARM64 guest in your browser."
+      : "Idle — pick a device and press Boot. Simulated guest (engine drop not found; see docs/)."
+  }</footer>
 `;
 
 const deviceSel = document.getElementById("device") as HTMLSelectElement;
