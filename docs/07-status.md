@@ -81,6 +81,23 @@ The **browser** virt test is staged with the same `-nic none` fix
 > likely compounded by this same NIC trap (that test also lacked `-nic none`),
 > not only the OffscreenCanvas issue. Re-test the display path WITH `-nic none`.
 
+## ✅ Gate 2 · Step 1b — guest framebuffer works in qemu-wasm (2026-12-01)
+
+Booting `-M virt` **with `-device virtio-gpu-pci`** under Node, the guest's whole
+graphics stack comes up (dmesg):
+```
+[drm] pci: virtio-gpu-pci detected at 0000:00:01.0
+[drm] Initialized virtio_gpu 0.1.0 0 for 0000:00:01.0 on minor 0
+Console: switching to colour frame buffer device 160x50
+virtio-pci 0000:00:01.0: [drm] fb0: virtio_gpudrmfb frame buffer device
+```
+So **QEMU emulates virtio-gpu and the guest renders to `/dev/fb0`** — the engine
+is producing framebuffer content. Everything upstream of the display is proven:
+ARM64 engine (Gate 1), `virt` boot (Step 1), virtio-gpu + fbcon (here), and SDL
+compiles/links to WASM (spike). **The only remaining unknown is the browser-side
+canvas plumbing** (SDL → OffscreenCanvas → `<canvas>`), which needs Chrome to
+verify.
+
 ## ⏭ Next — Gate 2 (remaining steps)
 
 Boot a real **ARM Android** to an interactive launcher in-browser. Requires
