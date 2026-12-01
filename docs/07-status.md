@@ -48,7 +48,40 @@ docker buildx build --output=type=local,dest=.build/pack \
   - The QEMU source must be mounted **read-write** so meson can fetch the `dtc`
     (and other) wrap subprojects at configure time.
 
-## ⏭ Next — Gate 2 (the crux)
+## ✅ Gate 2 · Step 1 — PASSED (2026-12-01): `-M virt` boots in qemu-wasm
+
+A mainline **arm64 Linux 6.6.63** boots to userspace on QEMU's **`virt`** machine
+inside qemu-wasm (verified head-less via Node, serial captured — see
+`virt-boot-log.txt`): `EXT4-fs (vda): mounted ... ro` → `VFS: Mounted root` →
+`Freeing unused kernel memory` → **`Run /bin/init as init process`**.
+
+**Root cause of the earlier "virt won't boot"** (the real find): QEMU enumerating
+NIC models calls `g_slist_sort`, which **traps in WASM** — `RuntimeError: null
+function or function signature mismatch` in `qemu_get_nic_models →
+object_class_get_list_sorted → g_slist_sort`. The fix is **`-nic none`** (exactly
+what the upstream `raspi3ap`/`x86_64` examples pass, and what our browser virt
+test was missing). Native QEMU boots the same kernel fine; this is WASM-specific.
+
+### How it was confirmed without a browser (Node harness)
+Running qemu-wasm under Node needed a debug build + runner (`.build/nodeout/`,
+`.build/compile-node.sh`, `.build/nodeout-run.js`). Gotchas discovered, in order:
+1. emscripten reads `process.argv.slice(2)`, not `Module.arguments`.
+2. Non-MODULARIZE `out.js` does `var Module = typeof Module!='undefined'?Module:{}`
+   — under Node's CommonJS wrapper that **shadows the global**, silently dropping
+   all incoming config. Fix: build with `-sMODULARIZE=1 -sEXPORT_NAME=…` and call
+   the exported factory with the Module object.
+3. qemu-wasm needs **`-sPROXY_TO_PTHREAD=1`** to actually run its main loop/guest;
+   MEMFS is shared across threads, so a main-thread `preRun` still loads the guest.
+4. Then `-nic none` clears the NIC trap and it boots.
+
+The **browser** virt test is staged with the same `-nic none` fix
+(`.build/test-virt/`) for re-verification when Chrome is available.
+
+> ⚠️ Correction to the display spike (docs/08): the SDL test's black canvas was
+> likely compounded by this same NIC trap (that test also lacked `-nic none`),
+> not only the OffscreenCanvas issue. Re-test the display path WITH `-nic none`.
+
+## ⏭ Next — Gate 2 (remaining steps)
 
 Boot a real **ARM Android** to an interactive launcher in-browser. Requires
 moving from `-M raspi3ap -nographic` (serial) to `-M virt` + **virtio-gpu**
