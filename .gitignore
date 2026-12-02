@@ -32,3 +32,6 @@ web/public/images/**/*.iso
 
 # Prebuilt engine drop in the frontend is huge (built via scripts/, not committed)
 web/public/engine/
+
+# User-dropped APKs for testing (not source)
+apks/

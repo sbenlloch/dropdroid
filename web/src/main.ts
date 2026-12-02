@@ -6,6 +6,7 @@ import { Console } from "./ui/console";
 import { MockEngine } from "./engine/mock";
 import { QemuEngine } from "./engine/qemu";
 import type { GuestEngine } from "./engine/types";
+import { inspectApk, humanSize } from "./apk/inspect";
 
 // Use the real QEMU-WASM engine when its prebuilt drop is present under /engine/;
 // otherwise fall back to the mock so the UI still demos. `?mock` forces the mock.
@@ -61,7 +62,9 @@ app.innerHTML = `
         <span class="chip" id="chipLive"><span class="chip__dot"></span>Idle</span>
       </div>
       <div id="frameHost"></div>
-      <div id="dropHint" class="drop-hint">Boot, then drag an <b>.apk</b> onto the screen</div>
+      <div id="dropHint" class="drop-hint">Drag an <b>.apk</b> onto the screen, or <button id="pickApk" class="linklike">choose a file</button>
+        <input id="apkInput" type="file" accept=".apk,application/vnd.android.package-archive" hidden />
+      </div>
     </section>
     <aside id="consoleHost"></aside>
   </main>
@@ -221,17 +224,48 @@ bootBtn.addEventListener("click", async () => {
     viewport.classList.remove("dragging");
   }),
 );
-viewport.addEventListener("drop", async (e) => {
+viewport.addEventListener("drop", (e) => {
   const file = (e as DragEvent).dataTransfer?.files?.[0];
-  if (!file) return;
+  if (file) void handleApk(file);
+});
+
+const pickApk = document.getElementById("pickApk") as HTMLButtonElement;
+const apkInput = document.getElementById("apkInput") as HTMLInputElement;
+pickApk.addEventListener("click", () => apkInput.click());
+apkInput.addEventListener("change", () => {
+  const file = apkInput.files?.[0];
+  if (file) void handleApk(file);
+  apkInput.value = "";
+});
+
+async function handleApk(file: File): Promise<void> {
+  setStatus(`Inspecting ${file.name} …`, "busy");
+  // Client-side compatibility report — works today, no Android guest needed.
+  const r = await inspectApk(file);
+  if (!r.ok) {
+    con.log(`[apk] ✗ ${file.name}: ${r.reason}`);
+    setStatus(`Not an installable APK: ${r.reason}`, "err");
+    return;
+  }
+  con.log(`[apk] ${file.name} · ${humanSize(file.size)} on disk, ${humanSize(r.uncompressedBytes)} unpacked`);
+  con.log(`[apk] native ABIs: ${r.abis.length ? r.abis.join(", ") : "(none — pure Java/Kotlin)"}`);
+  con.log(
+    r.arm64Native
+      ? "[apk] ✓ ships arm64-v8a — runs NATIVELY on the ARM64 guest (no translation)."
+      : r.abis.length
+        ? "[apk] ⚠ no arm64-v8a native libs — would need translation (not supported)."
+        : "[apk] ✓ no native libs — ABI-independent.",
+  );
+  con.log(`[apk] ${r.dexCount} dex file(s), ${r.entryCount} entries total.`);
+
   if (!booted) {
-    setStatus("Boot the device first, then drop the APK.", "busy");
+    setStatus(`${file.name}: arm64 ${r.arm64Native ? "✓" : "—"}. Boot the device, then drop it to install.`, "busy");
     return;
   }
   setStatus(`Installing ${file.name} …`, "busy");
   const res = await engine.installApk(file, con.log);
   setStatus(res.ok ? `Installed: ${res.detail}` : `Install: ${res.detail}`, res.ok ? "live" : "err");
-});
+}
 
 syncOrientationControl();
 refreshResChip();

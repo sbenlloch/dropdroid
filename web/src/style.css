@@ -111,6 +111,11 @@ input[type="range"] { width: 108px; accent-color: var(--accent); cursor: pointer
   color: var(--muted-2); font-size: 12px; pointer-events: none;
 }
 .drop-hint b { color: var(--muted); }
+.linklike {
+  pointer-events: auto; background: none; border: none; cursor: pointer;
+  color: var(--accent); font: inherit; padding: 0; text-decoration: underline;
+}
+.linklike:hover { color: var(--accent-2); }
 
 /* HUD chips over the viewport */
 .hud {
