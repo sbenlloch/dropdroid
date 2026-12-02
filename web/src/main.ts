@@ -19,44 +19,75 @@ async function enginePresent(): Promise<boolean> {
   }
 }
 const engine: GuestEngine = (await enginePresent()) ? new QemuEngine() : new MockEngine();
+const isReal = engine.kind === "qemu-wasm";
 
 const app = document.getElementById("app")!;
 app.innerHTML = `
   <header class="topbar">
-    <div class="brand">🤖 WebDroid <span class="tag">${engine.kind === "qemu-wasm" ? "ARM64 · wasmfb" : "mock preview"}</span></div>
+    <div class="brand">
+      <img class="brand__logo" src="/brand.svg" alt="" />
+      <div class="brand__meta">
+        <div class="brand__name"><span class="brand__word">WebDroid</span>
+          <span class="brand__tag">${isReal ? "ARM64 · wasmfb" : "mock preview"}</span>
+        </div>
+        <div class="brand__sub">Real ARM Android, 100% in your browser — no backend.</div>
+      </div>
+    </div>
     <div class="controls">
-      <label>Device
+      <label class="field"><span>Device</span>
         <select id="device"></select>
       </label>
-      <label>Orientation
+      <label class="field"><span>Orientation</span>
         <select id="orientation">
           <option value="portrait">Portrait</option>
           <option value="landscape">Landscape</option>
         </select>
       </label>
-      <button id="boot">Boot</button>
+      <label class="field"><span>Screen size</span>
+        <div class="range">
+          <input id="zoom" type="range" min="60" max="200" step="10" value="100" />
+          <span class="range__val" id="zoomVal">100%</span>
+        </div>
+      </label>
+      <button class="btn btn--ghost" id="present" title="Presentation mode (Esc to exit)">⤢ Present</button>
+      <button class="btn btn--primary" id="boot">▶ Boot</button>
     </div>
   </header>
   <main class="stage">
-    <div id="frameHost" class="frame-host">
-      <div id="dropHint" class="drop-hint">Boot, then drag an <b>.apk</b> here</div>
-    </div>
-    <aside id="consoleHost" class="console-host"></aside>
+    <section id="viewport" class="viewport">
+      <div class="hud">
+        <span class="chip" id="chipEngine"><span class="chip__dot"></span>${isReal ? "qemu-system-aarch64" : "mock engine"}</span>
+        <span class="chip" id="chipRes"></span>
+        <span class="chip" id="chipLive"><span class="chip__dot"></span>Idle</span>
+      </div>
+      <div id="frameHost"></div>
+      <div id="dropHint" class="drop-hint">Boot, then drag an <b>.apk</b> onto the screen</div>
+    </section>
+    <aside id="consoleHost"></aside>
   </main>
-  <footer class="statusbar" id="status">${
-    engine.kind === "qemu-wasm"
-      ? "Idle — pick a device and press Boot to run a real ARM64 guest in your browser."
-      : "Idle — pick a device and press Boot. Simulated guest (engine drop not found; see docs/)."
-  }</footer>
+  <footer class="statusbar" id="statusbar">
+    <span class="statusbar__dot" id="statusDot"></span>
+    <span id="status"></span>
+    <span class="statusbar__link">100% client-side · no backend · ARM64</span>
+  </footer>
+  <button class="btn btn--ghost present-exit" id="presentExit">✕ Exit</button>
 `;
 
 const deviceSel = document.getElementById("device") as HTMLSelectElement;
 const orientationSel = document.getElementById("orientation") as HTMLSelectElement;
+const zoomSel = document.getElementById("zoom") as HTMLInputElement;
+const zoomVal = document.getElementById("zoomVal") as HTMLSpanElement;
 const bootBtn = document.getElementById("boot") as HTMLButtonElement;
+const presentBtn = document.getElementById("present") as HTMLButtonElement;
+const presentExit = document.getElementById("presentExit") as HTMLButtonElement;
 const frameHost = document.getElementById("frameHost") as HTMLDivElement;
 const dropHint = document.getElementById("dropHint") as HTMLDivElement;
-const consoleHost = document.getElementById("consoleHost") as HTMLDivElement;
-const status = document.getElementById("status") as HTMLDivElement;
+const viewport = document.getElementById("viewport") as HTMLElement;
+const consoleHost = document.getElementById("consoleHost") as HTMLElement;
+const status = document.getElementById("status") as HTMLSpanElement;
+const statusDot = document.getElementById("statusDot") as HTMLSpanElement;
+const chipRes = document.getElementById("chipRes") as HTMLSpanElement;
+const chipLive = document.getElementById("chipLive") as HTMLSpanElement;
 
 for (const p of DEVICE_PROFILES) {
   const o = document.createElement("option");
@@ -72,8 +103,25 @@ let frame = new DeviceFrame(getProfile(deviceSel.value));
 frameHost.appendChild(frame.el);
 let booted = false;
 
-function setStatus(msg: string): void {
+engine.onProgress = (t) => frame.showOverlay(t);
+engine.onReady = () => {
+  frame.hideOverlay();
+  setLive("live", "Ready");
+};
+
+type Phase = "idle" | "busy" | "live" | "err";
+function setStatus(msg: string, phase: Phase = "idle"): void {
   status.textContent = msg;
+  statusDot.className = "statusbar__dot" + (phase === "idle" ? "" : ` statusbar__dot--${phase}`);
+}
+function setLive(phase: Phase, label: string): void {
+  chipLive.className = "chip" + (phase === "live" ? " chip--live" : "");
+  chipLive.innerHTML = `<span class="chip__dot"></span>${label}`;
+}
+function refreshResChip(): void {
+  const p = getProfile(deviceSel.value);
+  const [w, h] = frame.getOrientation() === "portrait" ? [p.width, p.height] : [p.height, p.width];
+  chipRes.innerHTML = `<span class="chip__dot"></span>${w}×${h} · ${p.dpi}dpi`;
 }
 
 function syncOrientationControl(): void {
@@ -84,21 +132,47 @@ deviceSel.addEventListener("change", () => {
   const profile = getProfile(deviceSel.value);
   frame.el.remove();
   frame = new DeviceFrame(profile);
-  frameHost.insertBefore(frame.el, dropHint);
+  frame.setScale(Number(zoomSel.value) / 100);
+  frameHost.appendChild(frame.el);
   syncOrientationControl();
+  refreshResChip();
   booted = false;
   con.clear();
+  setLive("idle", "Idle");
   setStatus(`Selected ${profile.name} (${profile.width}×${profile.height} @ ${profile.dpi}dpi). Press Boot.`);
 });
 
 orientationSel.addEventListener("change", () => {
   const o = orientationSel.value as Orientation;
   frame.setOrientation(o);
+  refreshResChip();
   if (booted) engine.setOrientation(o);
 });
 
-engine.onProgress = (t) => frame.showOverlay(t);
-engine.onReady = () => frame.hideOverlay();
+zoomSel.addEventListener("input", () => {
+  zoomVal.textContent = `${zoomSel.value}%`;
+  frame.setScale(Number(zoomSel.value) / 100);
+});
+
+// --- presentation mode ---
+function enterPresent(): void {
+  app.classList.add("present");
+  presentBtn.textContent = "⤢ Presenting";
+  document.documentElement.requestFullscreen?.().catch(() => {});
+}
+function exitPresent(): void {
+  app.classList.remove("present");
+  presentBtn.textContent = "⤢ Present";
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+presentBtn.addEventListener("click", () => (app.classList.contains("present") ? exitPresent() : enterPresent()));
+presentExit.addEventListener("click", exitPresent);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && app.classList.contains("present")) exitPresent();
+});
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && app.classList.contains("present")) exitPresent();
+});
 
 bootBtn.addEventListener("click", async () => {
   const profile = getProfile(deviceSel.value);
@@ -106,55 +180,64 @@ bootBtn.addEventListener("click", async () => {
   dropHint.style.display = "none";
   con.clear();
   frame.showOverlay("Starting…");
-  setStatus(`Booting ${profile.name} …`);
+  setStatus(`Booting ${profile.name} …`, "busy");
+  setLive("idle", "Booting…");
   try {
     frame.setOrientation(orientationSel.value as Orientation);
     await engine.boot(profile, frame.canvas, con.log);
     booted = true;
-    if (engine.kind === "qemu-wasm") {
+    setLive("live", "Running");
+    if (isReal) {
       // The emscripten runtime can't be cleanly re-initialised in the same page,
-      // so once a real guest is live we lock device/orientation/boot and point
-      // the user at a reload to switch. (The mock can re-boot freely.)
+      // so once a real guest is live we lock device/orientation/boot.
       deviceSel.disabled = true;
       orientationSel.disabled = true;
-      bootBtn.textContent = "Running";
-      setStatus(`${profile.name} running (ARM64). Drag an .apk onto the screen. Reload the page to switch device.`);
+      bootBtn.textContent = "● Running";
+      bootBtn.className = "btn btn--running";
+      setStatus(`${profile.name} running (ARM64). Drag an .apk onto the screen · reload to switch device.`, "live");
     } else {
       frame.hideOverlay();
       bootBtn.disabled = false;
-      setStatus(`${profile.name} running (${engine.kind}). Drag an .apk onto the screen.`);
+      setStatus(`${profile.name} running (mock). Drag an .apk onto the screen.`, "live");
     }
   } catch (e) {
     frame.showOverlay("Boot failed");
-    setStatus(`Boot failed: ${(e as Error).message}`);
+    setLive("err", "Failed");
+    setStatus(`Boot failed: ${(e as Error).message}`, "err");
     bootBtn.disabled = false;
   }
 });
 
 // --- drag & drop APK ---
 ["dragenter", "dragover"].forEach((ev) =>
-  frameHost.addEventListener(ev, (e) => {
+  viewport.addEventListener(ev, (e) => {
     e.preventDefault();
-    frameHost.classList.add("dragging");
+    viewport.classList.add("dragging");
   }),
 );
 ["dragleave", "drop"].forEach((ev) =>
-  frameHost.addEventListener(ev, (e) => {
+  viewport.addEventListener(ev, (e) => {
     e.preventDefault();
-    frameHost.classList.remove("dragging");
+    viewport.classList.remove("dragging");
   }),
 );
-
-frameHost.addEventListener("drop", async (e) => {
-  const file = e.dataTransfer?.files?.[0];
+viewport.addEventListener("drop", async (e) => {
+  const file = (e as DragEvent).dataTransfer?.files?.[0];
   if (!file) return;
   if (!booted) {
-    setStatus("Boot the device first, then drop the APK.");
+    setStatus("Boot the device first, then drop the APK.", "busy");
     return;
   }
-  setStatus(`Installing ${file.name} …`);
+  setStatus(`Installing ${file.name} …`, "busy");
   const res = await engine.installApk(file, con.log);
-  setStatus(res.ok ? `Installed: ${res.detail}` : `Install failed: ${res.detail}`);
+  setStatus(res.ok ? `Installed: ${res.detail}` : `Install: ${res.detail}`, res.ok ? "live" : "err");
 });
 
 syncOrientationControl();
+refreshResChip();
+setLive("idle", "Idle");
+setStatus(
+  isReal
+    ? "Idle — pick a device and press Boot to run a real ARM64 guest in your browser."
+    : "Idle — pick a device and press Boot. Simulated guest (engine drop not found).",
+);

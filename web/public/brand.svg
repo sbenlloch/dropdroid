@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="WebDroid">
+  <defs>
+    <linearGradient id="wd" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ddc84"/>
+      <stop offset="1" stop-color="#4e8cff"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="11" fill="#0d1119"/>
+  <!-- antennae -->
+  <path d="M16 10.5l3.2 4.6M32 10.5l-3.2 4.6" stroke="url(#wd)" stroke-width="2.4" stroke-linecap="round"/>
+  <!-- head -->
+  <rect x="11.5" y="14" width="25" height="21" rx="10.5" fill="url(#wd)"/>
+  <!-- visor shine -->
+  <rect x="11.5" y="14" width="25" height="10.5" rx="10.5" fill="#ffffff" opacity="0.10"/>
+  <!-- eyes -->
+  <circle cx="19.5" cy="24" r="2.3" fill="#0a0d12"/>
+  <circle cx="28.5" cy="24" r="2.3" fill="#0a0d12"/>
+</svg>

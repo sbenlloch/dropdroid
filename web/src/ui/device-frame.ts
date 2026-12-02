@@ -2,7 +2,8 @@ import type { DeviceProfile, Orientation } from "../devices/types";
 
 /**
  * Renders the device bezel/skin around the guest <canvas> and scales it to fit.
- * The skin is currently a CSS frame; per-device SVG art slots in at docs/04 time.
+ * The screen is the real guest framebuffer; the bezel (notch, side buttons,
+ * rounded corners) is CSS so it stays crisp at any zoom.
  */
 export class DeviceFrame {
   readonly el: HTMLDivElement;
@@ -12,6 +13,7 @@ export class DeviceFrame {
   private overlayText: HTMLDivElement;
   private profile: DeviceProfile;
   private orientation: Orientation;
+  private scale = 1;
 
   constructor(profile: DeviceProfile) {
     this.profile = profile;
@@ -26,16 +28,27 @@ export class DeviceFrame {
     this.canvas = document.createElement("canvas");
     this.canvas.className = "frame-screen";
 
+    const notch = document.createElement("div");
+    notch.className = "frame-notch";
+    const power = document.createElement("div");
+    power.className = "frame-btn frame-btn--power";
+    const vol = document.createElement("div");
+    vol.className = "frame-btn frame-btn--vol";
+
     this.overlay = document.createElement("div");
     this.overlay.className = "frame-overlay";
     this.overlay.hidden = true;
+    const brand = document.createElement("img");
+    brand.className = "frame-overlay__brand";
+    brand.src = "/brand.svg";
+    brand.alt = "";
     const spinner = document.createElement("div");
     spinner.className = "frame-spinner";
     this.overlayText = document.createElement("div");
     this.overlayText.className = "frame-overlay__text";
-    this.overlay.append(spinner, this.overlayText);
+    this.overlay.append(brand, spinner, this.overlayText);
 
-    this.shell.append(this.canvas, this.overlay);
+    this.shell.append(this.canvas, notch, power, vol, this.overlay);
     this.el.appendChild(this.shell);
     this.layout();
   }
@@ -65,14 +78,22 @@ export class DeviceFrame {
     return this.orientation;
   }
 
-  /** Size the shell to the device aspect ratio within a fixed display box. */
+  /** User zoom factor for readability (1 = default fit). */
+  setScale(s: number): void {
+    this.scale = s;
+    this.layout();
+  }
+
+  /** Size the shell to the device aspect ratio within a display budget. */
   private layout(): void {
     const { width, height, cornerRadius } = this.profile;
     const [w, h] = this.orientation === "portrait" ? [width, height] : [height, width];
     const aspect = w / h;
 
-    const BOX_H = 560; // px of on-screen height budget for the device
-    const BOX_W = 420;
+    // Base budget is generous so the guest console is readable; the zoom
+    // control multiplies it.
+    const BOX_H = 680 * this.scale;
+    const BOX_W = 520 * this.scale;
     let dispH = BOX_H;
     let dispW = dispH * aspect;
     if (dispW > BOX_W) {
@@ -82,9 +103,9 @@ export class DeviceFrame {
 
     this.shell.style.width = `${dispW}px`;
     this.shell.style.height = `${dispH}px`;
-    const scale = dispW / w;
-    this.shell.style.setProperty("--radius", `${cornerRadius * scale + 10}px`);
-    this.canvas.style.borderRadius = `${cornerRadius * scale}px`;
+    const s = dispW / w;
+    this.shell.style.setProperty("--radius", `${cornerRadius * s + 12}px`);
+    this.canvas.style.borderRadius = `${cornerRadius * s}px`;
     this.el.style.setProperty("--accent", this.profile.accent);
   }
 }
