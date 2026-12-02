@@ -8,8 +8,6 @@ import { QemuEngine } from "./engine/qemu";
 import type { GuestEngine } from "./engine/types";
 import { inspectApk, humanSize } from "./apk/inspect";
 
-// Use the real QEMU-WASM engine when its prebuilt drop is present under /engine/;
-// otherwise fall back to the mock so the UI still demos. `?mock` forces the mock.
 async function enginePresent(): Promise<boolean> {
   if (new URLSearchParams(location.search).has("mock")) return false;
   try {
@@ -22,56 +20,117 @@ async function enginePresent(): Promise<boolean> {
 const engine: GuestEngine = (await enginePresent()) ? new QemuEngine() : new MockEngine();
 const isReal = engine.kind === "qemu-wasm";
 
+const ic = {
+  check: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="#35e08a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  cpu: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  lock: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="5" y="11" width="14" height="9" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 118 0v3" stroke="currentColor" stroke-width="1.8"/></svg>`,
+  phone: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><rect x="7" y="2" width="10" height="20" rx="3" stroke="currentColor" stroke-width="1.8"/><path d="M11 18h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  drop: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none"><path d="M12 3v12m0 0l4-4m-4 4l-4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+};
+
 const app = document.getElementById("app")!;
 app.innerHTML = `
-  <header class="topbar">
+  <nav class="nav">
     <div class="brand">
       <img class="brand__logo" src="/brand.svg" alt="" />
-      <div class="brand__meta">
-        <div class="brand__name"><span class="brand__word">WebDroid</span>
-          <span class="brand__tag">${isReal ? "ARM64 · wasmfb" : "mock preview"}</span>
-        </div>
-        <div class="brand__sub">Real ARM Android, 100% in your browser — no backend.</div>
+      <div class="brand__name"><span class="brand__word">WebDroid</span>
+        <span class="brand__tag">${isReal ? "ARM64 · wasmfb" : "preview"}</span>
       </div>
     </div>
-    <div class="controls">
-      <label class="field"><span>Device</span>
-        <select id="device"></select>
-      </label>
-      <label class="field"><span>Orientation</span>
-        <select id="orientation">
-          <option value="portrait">Portrait</option>
-          <option value="landscape">Landscape</option>
-        </select>
-      </label>
-      <label class="field"><span>Screen size</span>
-        <div class="range">
-          <input id="zoom" type="range" min="60" max="200" step="10" value="100" />
-          <span class="range__val" id="zoomVal">100%</span>
-        </div>
-      </label>
-      <button class="btn btn--ghost" id="present" title="Presentation mode (Esc to exit)">⤢ Present</button>
-      <button class="btn btn--primary" id="boot">▶ Boot</button>
+    <div class="nav__links">
+      <a href="#studio">Emulator</a>
+      <a href="#features">Why it's different</a>
+      <a href="#limits">Honest limits</a>
     </div>
-  </header>
-  <main class="stage">
-    <section id="viewport" class="viewport">
-      <div class="hud">
-        <span class="chip" id="chipEngine"><span class="chip__dot"></span>${isReal ? "qemu-system-aarch64" : "mock engine"}</span>
-        <span class="chip" id="chipRes"></span>
-        <span class="chip" id="chipLive"><span class="chip__dot"></span>Idle</span>
+    <a class="btn btn--primary" href="#studio">Launch</a>
+  </nav>
+
+  <header class="hero"><div class="wrap"><div class="hero__grid">
+    <div class="hero__copy">
+      <span class="eyebrow">ARM64 · WebAssembly · 100% client-side</span>
+      <h1>Run real ARM Android apps <span class="grad">in your browser.</span></h1>
+      <p class="hero__sub">A real AArch64 Android boots in a tab — framed as the device you pick.
+        No install, no backend, no account. Drag in an <b>.apk</b> and it runs natively.</p>
+      <div class="hero__cta">
+        <a class="btn btn--primary" href="#studio">▶ Launch emulator</a>
+        <a class="btn btn--ghost" href="#features">See how it works</a>
       </div>
-      <div id="frameHost"></div>
-      <div id="dropHint" class="drop-hint">Drag an <b>.apk</b> onto the screen, or <button id="pickApk" class="linklike">choose a file</button>
-        <input id="apkInput" type="file" accept=".apk,application/vnd.android.package-archive" hidden />
+      <ul class="hero__points">
+        <li>${ic.check} ARM-native — no translation</li>
+        <li>${ic.check} Private by design</li>
+        <li>${ic.check} Any device skin</li>
+      </ul>
+    </div>
+    <div class="hero__art"><div class="hero__phone"></div></div>
+  </div></div></header>
+
+  <main class="wrap">
+    <section id="studio" class="studio">
+      <div class="section-head">
+        <h2>Emulator</h2>
+        <p>Pick a device, press Boot, then drop an APK onto the screen.</p>
+      </div>
+      <div class="toolbar">
+        <label class="field"><span>Device</span><select id="device"></select></label>
+        <label class="field"><span>Orientation</span>
+          <select id="orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+        </label>
+        <label class="field"><span>Screen size</span>
+          <div class="range"><input id="zoom" type="range" min="60" max="200" step="10" value="100" /><span class="range__val" id="zoomVal">100%</span></div>
+        </label>
+        <div class="toolbar__spacer"></div>
+        <button class="btn btn--ghost" id="present" title="Presentation mode (Esc to exit)">⤢ Present</button>
+        <button class="btn btn--primary" id="boot">▶ Boot</button>
+      </div>
+      <div class="stage">
+        <section id="viewport" class="viewport">
+          <div class="hud">
+            <span class="chip" id="chipEngine"><span class="chip__dot"></span>${isReal ? "qemu-system-aarch64" : "mock engine"}</span>
+            <span class="chip" id="chipRes"></span>
+            <span class="chip" id="chipLive"><span class="chip__dot"></span>Idle</span>
+          </div>
+          <div id="frameHost"></div>
+          <div id="dropHint" class="drop-hint">Drag an <b>.apk</b> onto the screen, or <button id="pickApk" class="linklike">choose a file</button>
+            <input id="apkInput" type="file" accept=".apk,application/vnd.android.package-archive" hidden />
+          </div>
+        </section>
+        <aside id="consoleHost"></aside>
       </div>
     </section>
-    <aside id="consoleHost"></aside>
+
+    <section id="features" class="section">
+      <div class="section-head"><h2>Why it's different</h2><p>Most "Android in the browser" demos can't run real apps. This one boots a real OS.</p></div>
+      <div class="features">
+        <div class="card"><div class="card__ic">${ic.cpu}</div><h3>ARM-native</h3><p>An AArch64 guest runs ARM <code>.so</code> libraries directly — no proprietary x86 translation layer.</p></div>
+        <div class="card"><div class="card__ic">${ic.lock}</div><h3>Private by design</h3><p>Everything runs in your browser via WebAssembly. Your APK is never uploaded — there is no server.</p></div>
+        <div class="card"><div class="card__ic">${ic.phone}</div><h3>Any device skin</h3><p>Pick a device profile for correct screen size, DPI and bezel. Decoupled from the guest OS version.</p></div>
+        <div class="card"><div class="card__ic">${ic.drop}</div><h3>Drag &amp; drop APKs</h3><p>Drop an app and get an instant compatibility report; install once the Android guest is live.</p></div>
+      </div>
+    </section>
+
+    <section id="limits" class="section">
+      <div class="limits">
+        <h2>Honest limits</h2>
+        <p class="lead">Full-system emulation in one browser tab is hard. We'd rather be straight about it.</p>
+        <ul>
+          <li><span>Boot is slow and the UI can lag — it's real emulation, single-threaded.</span></li>
+          <li><span>Not every app runs — anything needing <b>Google Play Services</b> / SafetyNet won't.</span></li>
+          <li><span>"Pixel 9" means correct <b>screen &amp; skin</b>; the Android version underneath may lag.</span></li>
+          <li><span>Needs a modern desktop browser with cross-origin isolation (<b>SharedArrayBuffer</b>).</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="foot"><div class="foot__row">
+      <div class="foot__brand"><img src="/brand.svg" alt="" /> <span><b>WebDroid</b> — real ARM Android, 100% in your browser.</span></div>
+      <div>Engine: QEMU (GPLv2), compiled to WebAssembly. No GMS, no proprietary blobs.</div>
+    </div></footer>
   </main>
+
   <footer class="statusbar" id="statusbar">
     <span class="statusbar__dot" id="statusDot"></span>
     <span id="status"></span>
-    <span class="statusbar__link">100% client-side · no backend · ARM64</span>
+    <span class="statusbar__badge">100% client-side · no backend · ARM64</span>
   </footer>
   <button class="btn btn--ghost present-exit" id="presentExit">✕ Exit</button>
 `;
@@ -126,7 +185,6 @@ function refreshResChip(): void {
   const [w, h] = frame.getOrientation() === "portrait" ? [p.width, p.height] : [p.height, p.width];
   chipRes.innerHTML = `<span class="chip__dot"></span>${w}×${h} · ${p.dpi}dpi`;
 }
-
 function syncOrientationControl(): void {
   orientationSel.value = frame.getOrientation();
 }
@@ -157,7 +215,7 @@ zoomSel.addEventListener("input", () => {
   frame.setScale(Number(zoomSel.value) / 100);
 });
 
-// --- presentation mode ---
+// presentation mode
 function enterPresent(): void {
   app.classList.add("present");
   presentBtn.textContent = "⤢ Presenting";
@@ -179,6 +237,7 @@ document.addEventListener("fullscreenchange", () => {
 
 bootBtn.addEventListener("click", async () => {
   const profile = getProfile(deviceSel.value);
+  document.getElementById("studio")?.scrollIntoView({ behavior: "smooth", block: "start" });
   bootBtn.disabled = true;
   dropHint.style.display = "none";
   con.clear();
@@ -191,8 +250,6 @@ bootBtn.addEventListener("click", async () => {
     booted = true;
     setLive("live", "Running");
     if (isReal) {
-      // The emscripten runtime can't be cleanly re-initialised in the same page,
-      // so once a real guest is live we lock device/orientation/boot.
       deviceSel.disabled = true;
       orientationSel.disabled = true;
       bootBtn.textContent = "● Running";
@@ -211,7 +268,7 @@ bootBtn.addEventListener("click", async () => {
   }
 });
 
-// --- drag & drop APK ---
+// drag & drop + file picker
 ["dragenter", "dragover"].forEach((ev) =>
   viewport.addEventListener(ev, (e) => {
     e.preventDefault();
@@ -228,7 +285,6 @@ viewport.addEventListener("drop", (e) => {
   const file = (e as DragEvent).dataTransfer?.files?.[0];
   if (file) void handleApk(file);
 });
-
 const pickApk = document.getElementById("pickApk") as HTMLButtonElement;
 const apkInput = document.getElementById("apkInput") as HTMLInputElement;
 pickApk.addEventListener("click", () => apkInput.click());
@@ -240,7 +296,6 @@ apkInput.addEventListener("change", () => {
 
 async function handleApk(file: File): Promise<void> {
   setStatus(`Inspecting ${file.name} …`, "busy");
-  // Client-side compatibility report — works today, no Android guest needed.
   const r = await inspectApk(file);
   if (!r.ok) {
     con.log(`[apk] ✗ ${file.name}: ${r.reason}`);
@@ -257,7 +312,6 @@ async function handleApk(file: File): Promise<void> {
         : "[apk] ✓ no native libs — ABI-independent.",
   );
   con.log(`[apk] ${r.dexCount} dex file(s), ${r.entryCount} entries total.`);
-
   if (!booted) {
     setStatus(`${file.name}: arm64 ${r.arm64Native ? "✓" : "—"}. Boot the device, then drop it to install.`, "busy");
     return;
@@ -272,6 +326,6 @@ refreshResChip();
 setLive("idle", "Idle");
 setStatus(
   isReal
-    ? "Idle — pick a device and press Boot to run a real ARM64 guest in your browser."
-    : "Idle — pick a device and press Boot. Simulated guest (engine drop not found).",
+    ? "Ready — pick a device and press Boot to run a real ARM64 guest in your browser."
+    : "Ready — pick a device and press Boot. Simulated guest (engine drop not found).",
 );
