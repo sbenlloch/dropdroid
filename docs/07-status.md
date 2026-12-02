@@ -183,6 +183,12 @@ Done this pass:
   dmabuf-heaps), with a **build-time assertion** the symbols stuck.
   Recipe: [`guest/virt-kernel.Dockerfile`](../guest/virt-kernel.Dockerfile);
   verify: `grep -E 'ANDROID|BINDERFS|USER_NS' .build/virt-kernel/out2/kernel.config`.
+- **Binder ABI confirmed LIVE in the running guest** (not just configured): boot
+  log [`virt-binder-log.txt`](virt-binder-log.txt) shows `mount -t binder` creating
+  all four Android nodes — `binder`, `binder-control`, `hwbinder`, `vndbinder` —
+  and `binder` registered in `/proc/filesystems`. These are exactly the nodes
+  Android's `servicemanager`/`hwservicemanager`/`vndservicemanager` open. The
+  Redroid/Waydroid kernel prerequisite is **proven** on our ARM64 guest.
 
 Remaining (large, uncertain — the make-or-break work):
 1. Guest userspace with a container runtime + an **arm64 Redroid/Waydroid** rootfs
