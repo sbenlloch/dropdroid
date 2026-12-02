@@ -229,10 +229,35 @@ a surfaceflinger/zygote restart — i.e. the GPU/display HAL, exactly the known 
 part. Next iteration sets `androidboot.redroid_gpu_mode=guest` (software renderer,
 no real GPU) and gives it a DRM node (our virtio-gpu).
 
-Remaining (large, uncertain — the make-or-break work):
-1. Get past the display HAL (gpu_mode=guest / software gralloc) so Android reaches
-   `sys.boot_completed`; then surface SurfaceFlinger's output to our framebuffer
-   (Waydroid-under-`cage`, or redroid's display) → `wasmfb` → canvas.
+### 🧱 The display HAL is the precise blocker (2026-12-02)
+
+Iterated the native boot three ways — headless, `androidboot.redroid_gpu_mode=guest`,
+virtio-gpu 2D (`-device virtio-gpu-pci`), and GL (`-device virtio-gpu-gl-pci
+-display egl-headless` + software mesa/llvmpipe). **In every case `vendor.hwcomposer-2-1`
+exits status 1**, cascading a SurfaceFlinger→zygote restart loop; Android never
+reaches `sys.boot_completed`.
+
+Root cause, confirmed: **redroid's display HAL needs GLES, which needs virgl, and
+the stock Ubuntu `qemu-system-aarch64` (8.2.2) is NOT built with virglrenderer/EGL**
+(`ldd` shows no virgl/EGL; `-display egl-headless` → "no drm render node available",
+and the guest virtio-gpu always reports `-virgl`, `cap sets: 0`). SurfaceFlinger's
+RenderEngine + hwcomposer fundamentally require a GL/GLES context, which this
+environment can't provide to the guest.
+
+**This is the make-or-break frontier the plan always flagged.** Paths forward
+(each substantial):
+1. **Native proof**: rebuild qemu **with `--enable-virglrenderer`** + a software GL
+   render node (llvmpipe/vgem). Then redroid's hwcomposer should get GLES and
+   Android should reach the launcher — provable on native TCG.
+2. **WASM product**: our current engine uses a **2D** virtio-gpu (`wasmfb`). Android
+   needs the **virgl path → WebGL** (qemu-wasm's GL backend). That's a major engine
+   addition beyond `wasmfb`, and the real remaining work to show Android in-browser.
+3. **Alternative**: Waydroid (LineageOS + its own Wayland/`gbm` stack under a `cage`
+   compositor) may have different/lighter display needs than redroid's hwcomposer.
+
+What is already proven and not in doubt: a real **ARM-native Android 12 userspace
+runs on our guest kernel** (init → zygote → SurfaceFlinger, binder IPC live). The
+only missing piece is the GPU/GLES plumbing for the compositor.
 2. Display: run Waydroid under a tiny compositor (`cage`) painting to the guest
    framebuffer our `wasmfb` backend already mirrors to `<canvas>` — **reuses the
    proven Gate-2 path**. Input already wired (virtio-tablet = touch).
