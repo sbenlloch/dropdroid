@@ -133,6 +133,26 @@ drain (on the QEMU pthread) → `virtio-keyboard` → guest VT → shell → `vi
   defconfig omitted it, so events had no driver. Recipe: `guest/virt-kernel.Dockerfile`.
 - Args add `-device virtio-keyboard-pci -device virtio-tablet-pci`.
 
+## ✅ Phase 4 · Product polish + APK inspector — DONE (2026-12-02)
+
+Interface/branding/readability pass on the product (verified in Chrome):
+- **Branding**: WebDroid robot mark (`web/public/brand.svg`) as logo + favicon,
+  gradient wordmark, tagline, engine tag; page title/description/theme-color.
+- **Readability** (the console text was tiny): a **Screen-size zoom** control
+  (60–200%) enlarges the guest — the real ARM64 kernel console is now legible;
+  the viewport scrolls when zoomed. Evidence `images/product-ui-zoom.jpg`.
+- **Presentation mode**: a Present button hides all chrome, centers the device,
+  requests fullscreen (Esc/Exit to leave).
+- **Boot UX**: download/boot overlay (spinner + status) auto-hidden on first
+  frame; HUD chips (engine, resolution·dpi, live status); richer status bar;
+  guest-log Copy/Clear; controls lock after a real boot (emscripten can't re-init).
+- **APK inspector** (`web/src/apk/inspect.ts`): drop **or pick** an APK → a real,
+  client-side compatibility report (native ABIs, **arm64-v8a = runs natively**,
+  dex count, packed/unpacked size). No backend, no Android needed. Validated
+  against a real 54 MB Jetpack-Compose APK (**a sample app** in `apks/`): arm64-v8a ✓
+  + armeabi-v7a/x86_64/x86, 6 dex, 361 entries — matches `unzip`. So user APKs can
+  be vetted today; actual install still waits on the Android guest.
+
 ## ✅ Phase 4 · Product integration — DONE (2026-12-01): real engine in the device UI
 
 **The `wasmfb` engine is now wired into the product frontend** (`web/`). Picking a
