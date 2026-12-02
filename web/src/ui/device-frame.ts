@@ -8,6 +8,8 @@ export class DeviceFrame {
   readonly el: HTMLDivElement;
   readonly canvas: HTMLCanvasElement;
   private shell: HTMLDivElement;
+  private overlay: HTMLDivElement;
+  private overlayText: HTMLDivElement;
   private profile: DeviceProfile;
   private orientation: Orientation;
 
@@ -24,9 +26,28 @@ export class DeviceFrame {
     this.canvas = document.createElement("canvas");
     this.canvas.className = "frame-screen";
 
-    this.shell.appendChild(this.canvas);
+    this.overlay = document.createElement("div");
+    this.overlay.className = "frame-overlay";
+    this.overlay.hidden = true;
+    const spinner = document.createElement("div");
+    spinner.className = "frame-spinner";
+    this.overlayText = document.createElement("div");
+    this.overlayText.className = "frame-overlay__text";
+    this.overlay.append(spinner, this.overlayText);
+
+    this.shell.append(this.canvas, this.overlay);
     this.el.appendChild(this.shell);
     this.layout();
+  }
+
+  /** Show a centered status over the screen (download/boot progress). */
+  showOverlay(text: string): void {
+    this.overlayText.textContent = text;
+    this.overlay.hidden = false;
+  }
+
+  hideOverlay(): void {
+    this.overlay.hidden = true;
   }
 
   setProfile(profile: DeviceProfile): void {

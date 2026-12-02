@@ -45,11 +45,14 @@ function loadClassicScript(src: string): Promise<void> {
 
 export class QemuEngine implements GuestEngine {
   readonly kind = "qemu-wasm" as const;
+  onProgress?: (text: string) => void;
+  onReady?: () => void;
 
   private module: any = null;
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
   private raf = 0;
+  private readyFired = false;
   private cleanup: Array<() => void> = [];
 
   async boot(profile: DeviceProfile, canvas: HTMLCanvasElement, log: LogFn): Promise<void> {
@@ -62,6 +65,12 @@ export class QemuEngine implements GuestEngine {
     Module.print = (t: string) => log(t);
     Module.printErr = (t: string) => log("[err] " + t);
     Module.onAbort = (t: string) => log("[ABORT] " + t);
+    // Emscripten download/instantiate status → on-screen overlay + log.
+    Module.setStatus = (t: string) => {
+      if (!t) return;
+      log("[engine] " + t);
+      this.onProgress?.(t);
+    };
     Module.arguments = [
       "-nic", "none",
       "-M", "virt", "-cpu", "cortex-a57", "-m", "512M",
@@ -77,11 +86,14 @@ export class QemuEngine implements GuestEngine {
     ];
 
     log(`[engine] loading qemu-system-aarch64 (wasmfb) for ${profile.name} …`);
+    this.onProgress?.("Downloading engine (~108 MB)…");
     // load.js registers the guest-image preload into Module.preRun.
     await loadClassicScript(ENGINE_BASE + "load.js");
     const mod = await import(/* @vite-ignore */ ENGINE_BASE + "out.js");
+    this.onProgress?.("Starting ARM64 guest…");
     this.module = await mod.default(Module);
     log("[engine] running — presenting framebuffer + input");
+    this.onProgress?.("Booting Linux kernel…");
 
     this.startFramebuffer();
     this.startInput();
@@ -130,6 +142,10 @@ export class QemuEngine implements GuestEngine {
             }
           }
           this.ctx.putImageData(img!, 0, 0);
+          if (!this.readyFired) {
+            this.readyFired = true;
+            this.onReady?.();
+          }
         }
       }
       this.raf = requestAnimationFrame(draw);

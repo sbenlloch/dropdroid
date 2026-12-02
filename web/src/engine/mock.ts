@@ -10,6 +10,8 @@ import { validateApk } from "../apk/validate";
  */
 export class MockEngine implements GuestEngine {
   readonly kind = "mock" as const;
+  onProgress?: (text: string) => void;
+  onReady?: () => void;
   private ctx: CanvasRenderingContext2D | null = null;
   private profile!: DeviceProfile;
   private orientation: Orientation = "portrait";
@@ -35,10 +37,12 @@ export class MockEngine implements GuestEngine {
     ];
     for (const s of steps) {
       log(s);
+      this.onProgress?.(s.replace(/^\[.*?\]\s*/, "").slice(0, 60));
       this.drawBootSplash(s);
       await delay(260);
     }
     this.render();
+    this.onReady?.();
     log("[mock] boot complete — drag an .apk onto the screen to 'install' it.");
   }
 

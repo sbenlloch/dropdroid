@@ -97,20 +97,36 @@ orientationSel.addEventListener("change", () => {
   if (booted) engine.setOrientation(o);
 });
 
+engine.onProgress = (t) => frame.showOverlay(t);
+engine.onReady = () => frame.hideOverlay();
+
 bootBtn.addEventListener("click", async () => {
   const profile = getProfile(deviceSel.value);
   bootBtn.disabled = true;
   dropHint.style.display = "none";
   con.clear();
+  frame.showOverlay("Starting…");
   setStatus(`Booting ${profile.name} …`);
   try {
     frame.setOrientation(orientationSel.value as Orientation);
     await engine.boot(profile, frame.canvas, con.log);
     booted = true;
-    setStatus(`${profile.name} running (${engine.kind}). Drag an .apk onto the screen.`);
+    if (engine.kind === "qemu-wasm") {
+      // The emscripten runtime can't be cleanly re-initialised in the same page,
+      // so once a real guest is live we lock device/orientation/boot and point
+      // the user at a reload to switch. (The mock can re-boot freely.)
+      deviceSel.disabled = true;
+      orientationSel.disabled = true;
+      bootBtn.textContent = "Running";
+      setStatus(`${profile.name} running (ARM64). Drag an .apk onto the screen. Reload the page to switch device.`);
+    } else {
+      frame.hideOverlay();
+      bootBtn.disabled = false;
+      setStatus(`${profile.name} running (${engine.kind}). Drag an .apk onto the screen.`);
+    }
   } catch (e) {
+    frame.showOverlay("Boot failed");
     setStatus(`Boot failed: ${(e as Error).message}`);
-  } finally {
     bootBtn.disabled = false;
   }
 });

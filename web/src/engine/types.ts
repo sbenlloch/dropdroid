@@ -15,6 +15,10 @@ export interface InstallResult {
  */
 export interface GuestEngine {
   readonly kind: "mock" | "qemu-wasm";
+  /** Optional: download/boot status text for an on-screen overlay. */
+  onProgress?: (text: string) => void;
+  /** Optional: fired once the guest has painted its first real frame / is ready. */
+  onReady?: () => void;
   boot(profile: DeviceProfile, canvas: HTMLCanvasElement, log: LogFn): Promise<void>;
   installApk(file: File, log: LogFn): Promise<InstallResult>;
   setOrientation(o: Orientation): void;
