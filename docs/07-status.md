@@ -162,12 +162,36 @@ GUEST LOG shows the engine running; status bar reads "Pixel 9 (class) running
   `scripts/build-wasm-display.sh` + the guest kernel/rootfs, then copy the five
   artifacts in. The frontend source is committed; the binaries are not.
 
-## ⏭ Next — the remaining frontier
+## 🔬 Android frontier — architecture corrected + kernel prepared (2026-12-01)
 
-1. **Android**: swap the Linux guest for an arm64 Android GSI (slow, big,
-   uncertain — the make-or-break gate; see `docs/03`, `docs/06`). The display +
-   input + device-frame + APK-drop plumbing is all ready and proven; the pointer
-   is wired as an absolute tablet for touch. `installApk()` returns a clear
-   "needs Android guest (Phase 3)" until the GSI boots.
-2. **Phase 3 APK channel**: once Android boots, inject the dropped APK over
-   virtio-9p/-blk and drive `pm install` (the drop UX is already in the product).
+Investigated the Android boot path on native qemu (Docker container `wd-android`,
+`qemu-system-arm` + `qemu-system-aarch64`, TCG). **Key finding: GSI / emulator
+system images do NOT run on our engine** (upstream `-M virt` lacks the goldfish/
+`ranchu` devices → no display/GPU; Cuttlefish hangs on Linux-only host daemons).
+Full write-up + sources in [`docs/03-android-image.md`](03-android-image.md).
+
+**Corrected, viable architecture:** run Android **in a container** (Redroid /
+Waydroid) on an **ARM64 Linux guest** — which our engine already boots graphically
+and interactively. Android then shares the guest kernel and runs ARM-native (no
+second-level CPU emulation). This needs the **binder ABI in the guest kernel**.
+
+Done this pass:
+- Native qemu toolchain validated: our existing guest boots to console under
+  native TCG in seconds (baseline; confirms image + flow).
+- Guest kernel **rebuilt with the Android container ABI** —
+  `CONFIG_ANDROID_BINDER_IPC`/`BINDERFS` (+ namespaces, cgroups, overlayfs,
+  dmabuf-heaps), with a **build-time assertion** the symbols stuck.
+  Recipe: [`guest/virt-kernel.Dockerfile`](../guest/virt-kernel.Dockerfile);
+  verify: `grep -E 'ANDROID|BINDERFS|USER_NS' .build/virt-kernel/out2/kernel.config`.
+
+Remaining (large, uncertain — the make-or-break work):
+1. Guest userspace with a container runtime + an **arm64 Redroid/Waydroid** rootfs
+   (~1–2 GB, static range-fetched chunks → IndexedDB overlay).
+2. Display: run Waydroid under a tiny compositor (`cage`) painting to the guest
+   framebuffer our `wasmfb` backend already mirrors to `<canvas>` — **reuses the
+   proven Gate-2 path**. Input already wired (virtio-tablet = touch).
+3. **Speed is the real risk**: full Android userspace under TCG-in-WASM may be
+   slow/laggy; validate on native TCG first, then WASM.
+4. **Phase 3 APK channel**: once Android runs, inject the dropped APK over
+   virtio-9p/-blk and `pm install` — the drop UX is already in the product;
+   `installApk()` returns "needs Android guest" until then.

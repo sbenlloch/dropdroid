@@ -22,8 +22,9 @@
 
 | Risk | Severity | Status / mitigation |
 |---|---|---|
-| ARM Android won't boot in WASM-QEMU | **High** | Gate 2 tests early on an old, known-good image |
-| Too slow to be usable | **High** | snapshot/restore, smaller guest, GPU offload (Phase 5) |
+| **GSI / emulator images don't run on our engine** | **Confirmed** | Upstream `-M virt` has no goldfish/`ranchu` devices → GSI/emulator images give no display/GPU; Cuttlefish hangs on Linux-only host daemons. **Resolved by pivoting to containerized Android (Redroid/Waydroid) on an ARM64 Linux guest** — see [`docs/03`](03-android-image.md). |
+| ARM Android (container) won't boot in WASM-QEMU | **High** | Guest kernel now has the binder/binderfs ABI; validate Redroid/Waydroid on **native TCG** first, then WASM. Still unproven end-to-end. |
+| Too slow to be usable | **High** | Containerized Android avoids second-level CPU emulation (ARM-on-ARM, native); still TCG-in-WASM. snapshot/restore, lean image, GPU offload (Phase 5). |
 | Static host can't set COOP/COEP | Medium | Netlify/CF Pages `_headers`, or service-worker COEP shim |
 | Image too large to download | Medium | range-fetched static chunks + IndexedDB overlay |
 | 32-bit WASM memory model limits guest RAM | Medium | tune `-m`; pick a lean image |
