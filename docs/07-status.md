@@ -258,6 +258,44 @@ environment can't provide to the guest.
 What is already proven and not in doubt: a real **ARM-native Android 12 userspace
 runs on our guest kernel** (init → zygote → SurfaceFlinger, binder IPC live). The
 only missing piece is the GPU/GLES plumbing for the compositor.
+
+### 🔧 Option 1 in progress: virgl-capable qemu built (2026-12-02)
+
+Took the "native proof" path. Built **`qemu-system-aarch64` 9.1.0 WITH
+`--enable-virglrenderer --enable-opengl`** (`guest/qemu-virgl.Dockerfile`, image
+`qemu-virgl:latest`; `ldd` confirms virglrenderer + epoxy + gbm linked). qemu's
+`egl-headless` **requires a real DRM render node** (no surfaceless/llvmpipe
+fallback, confirmed on 9.1).
+
+Render-node routes tried on this host (NVIDIA RTX 3060 only GPU):
+- **`vkms`** (virtual KMS) — dead end: exposes only a primary node, **no render
+  node**, and loading it made the desktop compositor switch to it (disruptive).
+  Not usable.
+- **Manual NVIDIA passthrough** (`scripts/redroid-virgl-boot.sh MANUAL=1`) — got
+  the GPU seen in-container (`10de:2487`), loaded the NVIDIA GBM backend, but qemu's
+  `egl-headless` calls `eglGetDisplay` assuming **Mesa's** GBM platform; on NVIDIA
+  it returns `EGL_NO_DISPLAY`. Compounded by a **driver version mismatch** on this
+  box: kernel module `580.178.04` vs userspace libs `580.196.07` — a driver update
+  whose matching kernel module **only loads after a reboot**. NVIDIA EGL won't init
+  cleanly until they match.
+
+**Unblock = reboot** (aligns the NVIDIA kernel/userspace versions), then the
+cleanest path is the **NVIDIA Container Toolkit** (sets up the GBM backend + EGL
+vendor the way qemu expects):
+```
+sudo apt-get install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+USE_GPUS=1 bash scripts/redroid-virgl-boot.sh
+```
+The whole native-proof boot is wired in `scripts/redroid-virgl-boot.sh` (builds the
+image, assembles GPU flags, boots redroid on the binder kernel with
+`virtio-gpu-gl` + GLES, greps for `boot_completed`). Ready to run one-shot after a
+reboot.
+
+Note for the WASM product (still true): even once native Android reaches the
+launcher via virgl, the browser engine needs the **virgl → WebGL** path
+(qemu-wasm GL backend) rather than our current 2D `wasmfb` — that remains the real
+remaining product work.
 2. Display: run Waydroid under a tiny compositor (`cage`) painting to the guest
    framebuffer our `wasmfb` backend already mirrors to `<canvas>` — **reuses the
    proven Gate-2 path**. Input already wired (virtio-tablet = touch).
