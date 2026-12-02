@@ -31,9 +31,37 @@ RUN ./scripts/config \
     --enable OVERLAY_FS --enable SQUASHFS --enable SQUASHFS_XZ \
     --enable BRIDGE --enable VETH --enable IPV6 \
     --enable TMPFS --enable TMPFS_POSIX_ACL
+# Android userspace needs (found by booting redroid, see docs/07-status.md):
+#  - vold aborts without /sys/fs/fuse/connections      -> FUSE_FS
+#  - netd exits: "iptables ... unable to initialize table 'filter'" -> legacy
+#    iptables + the xt matches netd programs (built-in: Android loads no modules)
+#  - lmkd wants PSI; netd/bpfloader want cgroup-BPF
+RUN ./scripts/config \
+    --enable FUSE_FS --enable PSI --enable BPF_SYSCALL --enable CGROUP_BPF --enable BPF_JIT \
+    --enable NETFILTER --enable NETFILTER_ADVANCED --enable NETFILTER_XTABLES \
+    --enable NF_CONNTRACK --enable NF_NAT \
+    --enable IP_NF_IPTABLES --enable IP_NF_FILTER --enable IP_NF_MANGLE --enable IP_NF_RAW \
+    --enable IP_NF_NAT --enable IP_NF_TARGET_MASQUERADE --enable IP_NF_TARGET_REJECT \
+    --enable IP6_NF_IPTABLES --enable IP6_NF_FILTER --enable IP6_NF_MANGLE --enable IP6_NF_RAW \
+    --enable IP6_NF_TARGET_REJECT --enable IP6_NF_NAT \
+    --enable NETFILTER_XT_MATCH_BPF --enable NETFILTER_XT_MATCH_OWNER --enable NETFILTER_XT_MATCH_COMMENT \
+    --enable NETFILTER_XT_MATCH_CONNTRACK --enable NETFILTER_XT_MATCH_STATE --enable NETFILTER_XT_MATCH_MARK \
+    --enable NETFILTER_XT_MATCH_CONNMARK --enable NETFILTER_XT_MATCH_PKTTYPE --enable NETFILTER_XT_MATCH_U32 \
+    --enable NETFILTER_XT_MATCH_LENGTH --enable NETFILTER_XT_MATCH_POLICY --enable NETFILTER_XT_MATCH_SOCKET \
+    --enable NETFILTER_XT_MATCH_LIMIT --enable NETFILTER_XT_MATCH_MULTIPORT --enable NETFILTER_XT_MATCH_IPRANGE \
+    --enable NETFILTER_XT_MATCH_HASHLIMIT --enable NETFILTER_XT_MATCH_STATISTIC --enable NETFILTER_XT_MATCH_QUOTA \
+    --enable NETFILTER_XT_MATCH_HELPER --enable NETFILTER_XT_MATCH_MAC --enable NETFILTER_XT_MATCH_TIME \
+    --enable NETFILTER_XT_TARGET_MARK --enable NETFILTER_XT_TARGET_CONNMARK --enable NETFILTER_XT_TARGET_CT \
+    --enable NETFILTER_XT_TARGET_NFLOG --enable NETFILTER_XT_TARGET_IDLETIMER --enable NETFILTER_XT_TARGET_TCPMSS \
+    --enable NETFILTER_XT_TARGET_CLASSIFY --enable NETFILTER_XT_TARGET_TRACE \
+    --enable NETFILTER_NETLINK_LOG --enable NETFILTER_NETLINK_QUEUE
 RUN make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+# defconfig leaves most netfilter as =m; Android loads no modules -> force built-in.
+RUN sed -i -E 's/^(CONFIG_(NETFILTER|NF_|NFT_|IP_NF|IP6_NF|IP_SET|IP_VS|FUSE)[A-Z0-9_]*)=m$/\1=y/' .config \
+ && make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 # Fail the build loudly if the Android/container symbols did not stick.
-RUN set -e; for s in CONFIG_ANDROID_BINDER_IPC CONFIG_ANDROID_BINDERFS CONFIG_USER_NS CONFIG_OVERLAY_FS; do \
+RUN set -e; for s in CONFIG_ANDROID_BINDER_IPC CONFIG_ANDROID_BINDERFS CONFIG_USER_NS CONFIG_OVERLAY_FS \
+      CONFIG_FUSE_FS CONFIG_IP_NF_IPTABLES CONFIG_IP_NF_FILTER CONFIG_IP6_NF_FILTER CONFIG_NETFILTER_XT_MATCH_BPF CONFIG_PSI; do \
       grep -q "^$s=y" .config || { echo "MISSING $s"; exit 1; }; done; \
     echo "android-container configs OK:"; grep -E "ANDROID|BINDERFS|USER_NS|OVERLAY_FS" .config | sort
 RUN make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image

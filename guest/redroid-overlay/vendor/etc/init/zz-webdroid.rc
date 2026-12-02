@@ -1,0 +1,26 @@
+# WebDroid overlay for redroid running directly on our QEMU guest kernel
+# (not inside Docker on a host). Copied into the rootfs by
+# scripts/redroid-virgl-boot.sh. See docs/07-status.md.
+
+# The composer HAL (user system, group graphics) opens the virtio-gpu
+# framebuffer. Redroid ships no ueventd rule for fb0 (in Docker there is none),
+# so without this it fails "failed to open framebuffer device: Permission
+# denied", exits 1, and drags SurfaceFlinger + zygote into a restart loop.
+on early-boot
+    chown system graphics /dev/fb0
+    chmod 0666 /dev/fb0
+    chown system graphics /dev/graphics/fb0
+    chmod 0666 /dev/graphics/fb0
+    chmod 0666 /dev/dri/card0
+    chmod 0666 /dev/dri/renderD128
+
+# Debug aid: mirror logcat warnings/errors to the kernel log (-> serial).
+# Enabled with androidboot.webdroid_debug=1.
+service wd_logcat /system/bin/logcat -b main -b system -b crash -v brief -f /dev/kmsg *:W
+    class core
+    user root
+    group root log
+    disabled
+
+on property:ro.boot.webdroid_debug=1
+    start wd_logcat
