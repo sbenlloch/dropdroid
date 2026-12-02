@@ -210,9 +210,29 @@ Done this pass:
   Android's `servicemanager`/`hwservicemanager`/`vndservicemanager` open. The
   Redroid/Waydroid kernel prerequisite is **proven** on our ARM64 guest.
 
+### 🚀 Android 12 userspace BOOTS on our kernel (2026-12-02)
+
+Ran the real experiment (`scripts/redroid-native-boot.sh`): exported the arm64
+**Redroid Android 12** image, built an ext4 from it unprivileged (`mke2fs -d`), and
+booted it with our binder-enabled kernel under **native TCG**. Android got
+remarkably far:
+- `init` first **and** second stage ✓; product props set (`ro.product.model =
+  redroid12_arm64_only`).
+- `class_start main` **succeeded**; services up: `hwservicemanager`, `apexd`,
+  `statsd`, `media.swcodec`, `wificond`, `ril-daemon`, …
+- **`zygote` started** (the app runtime) ✓ · **`surfaceflinger` started** ✓
+- **binder IPC live** between Android services (`binder: transaction …`).
+
+So a real Android userspace runs ARM-native on our guest kernel — the architecture
+is proven. **Blocker:** `vendor.hwcomposer-2-1` (the display HAL) exits, cascading
+a surfaceflinger/zygote restart — i.e. the GPU/display HAL, exactly the known hard
+part. Next iteration sets `androidboot.redroid_gpu_mode=guest` (software renderer,
+no real GPU) and gives it a DRM node (our virtio-gpu).
+
 Remaining (large, uncertain — the make-or-break work):
-1. Guest userspace with a container runtime + an **arm64 Redroid/Waydroid** rootfs
-   (~1–2 GB, static range-fetched chunks → IndexedDB overlay).
+1. Get past the display HAL (gpu_mode=guest / software gralloc) so Android reaches
+   `sys.boot_completed`; then surface SurfaceFlinger's output to our framebuffer
+   (Waydroid-under-`cage`, or redroid's display) → `wasmfb` → canvas.
 2. Display: run Waydroid under a tiny compositor (`cage`) painting to the guest
    framebuffer our `wasmfb` backend already mirrors to `<canvas>` — **reuses the
    proven Gate-2 path**. Input already wired (virtio-tablet = touch).

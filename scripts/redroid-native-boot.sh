@@ -42,13 +42,14 @@ docker exec wd-android bash -lc '
   ls -lh /and/redroid.ext4
 '
 
-echo "== native TCG boot: launch Android init, capture serial (90s) =="
-docker exec wd-android bash -lc '
-  timeout 90 qemu-system-aarch64 -M virt -cpu cortex-a57 -m 3072M -smp 4 -accel tcg \
+BOOT_SECS="${BOOT_SECS:-200}"
+echo "== native TCG boot: launch Android init, capture serial (${BOOT_SECS}s) =="
+docker exec wd-android bash -lc "
+  timeout ${BOOT_SECS} qemu-system-aarch64 -M virt -cpu cortex-a57 -m 4096M -smp 4 -accel tcg \
     -kernel /and/Image.android \
     -drive file=/and/redroid.ext4,format=raw,if=virtio \
-    -append "console=ttyAMA0 root=/dev/vda rw init=/init androidboot.hardware=redroid androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320 androidboot.use_memfd=1 androidboot.selinux=permissive" \
-    -display none -nic none -serial file:/and/redroid-boot.log >/dev/null 2>&1 || true'
+    -append 'console=ttyAMA0 root=/dev/vda rw init=/init androidboot.hardware=redroid androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320 androidboot.use_memfd=1 androidboot.selinux=permissive androidboot.redroid_gpu_mode=guest' \
+    -display none -nic none -serial file:/and/redroid-boot.log >/dev/null 2>&1 || true"
 echo "== serial highlights =="
-grep -iE "init:|binder|zygote|servicemanager|surfaceflinger|bootanim|Android|panic|avc:" "$AND/redroid-boot.log" 2>/dev/null | head -60
-echo "--- tail ---"; tail -15 "$AND/redroid-boot.log" 2>/dev/null
+grep -iE "zygote|surfaceflinger|hwcomposer|bootanim|boot_completed|Boot is finished|sys.boot|gralloc|swiftshader|VSYNC|dvr|panic|SELinux" "$AND/redroid-boot.log" 2>/dev/null | tail -50
+echo "--- tail ---"; tail -12 "$AND/redroid-boot.log" 2>/dev/null
