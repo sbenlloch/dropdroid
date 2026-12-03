@@ -149,7 +149,10 @@ input[type="range"] { width: 120px; accent-color: var(--accent); cursor: pointer
 .range__val { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 38px; }
 
 .stage { display: grid; grid-template-columns: 1fr 380px; gap: 18px; min-height: 0; }
-@media (max-width: 980px) { .stage { grid-template-columns: 1fr; } }
+/* the log must never size the row (a boot prints ~10k lines): the device decides the height */
+#consoleHost { contain: size; min-height: 320px; display: flex; flex-direction: column; }
+#consoleHost > .panel { flex: 1; }
+@media (max-width: 980px) { .stage { grid-template-columns: 1fr; } #consoleHost { height: 420px; } }
 
 .viewport {
   position: relative; display: flex; align-items: center; justify-content: center;

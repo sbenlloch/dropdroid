@@ -4,7 +4,7 @@ import type { Orientation } from "./devices/types";
 import { DeviceFrame } from "./ui/device-frame";
 import { Console } from "./ui/console";
 import { MockEngine } from "./engine/mock";
-import { QemuEngine } from "./engine/qemu";
+import { QemuEngine, androidAvailable } from "./engine/qemu";
 import type { GuestEngine } from "./engine/types";
 import { inspectApk, humanSize } from "./apk/inspect";
 
@@ -19,6 +19,7 @@ async function enginePresent(): Promise<boolean> {
 }
 const engine: GuestEngine = (await enginePresent()) ? new QemuEngine() : new MockEngine();
 const isReal = engine.kind === "qemu-wasm";
+const hasAndroid = isReal && (await androidAvailable());
 
 const ic = {
   check: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M20 6L9 17l-5-5" stroke="#35e08a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -72,6 +73,12 @@ app.innerHTML = `
       </div>
       <div class="toolbar">
         <label class="field"><span>Device</span><select id="device"></select></label>
+        <label class="field"><span>System</span>
+          <select id="guest">
+            <option value="android" ${hasAndroid ? "selected" : "disabled"}>Android 12${hasAndroid ? "" : " (image not served)"}</option>
+            <option value="linux" ${hasAndroid ? "" : "selected"}>Linux (quick test)</option>
+          </select>
+        </label>
         <label class="field"><span>Orientation</span>
           <select id="orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
         </label>
@@ -244,8 +251,24 @@ bootBtn.addEventListener("click", async () => {
   frame.showOverlay("Starting…");
   setStatus(`Booting ${profile.name} …`, "busy");
   setLive("idle", "Booting…");
+  const guestSel = document.getElementById("guest") as HTMLSelectElement;
+  let diskTimer = 0;
   try {
     frame.setOrientation(orientationSel.value as Orientation);
+    if (engine instanceof QemuEngine) {
+      engine.guest = guestSel.value as "android" | "linux";
+      guestSel.disabled = true;
+      if (engine.guest === "android") {
+        const t0 = performance.now();
+        diskTimer = window.setInterval(() => {
+          const st = engine.diskStats();
+          if (!st) return;
+          const mb = (st[2] / 1048576).toFixed(0);
+          const secs = Math.round((performance.now() - t0) / 1000);
+          setStatus(`Android booting · ${secs}s · streamed ${mb} MB of system image (${st[0]} chunks, ${st[1]} cache hits)`, "busy");
+        }, 1000);
+      }
+    }
     await engine.boot(profile, frame.canvas, con.log);
     booted = true;
     setLive("live", "Running");
@@ -261,6 +284,7 @@ bootBtn.addEventListener("click", async () => {
       setStatus(`${profile.name} running (mock). Drag an .apk onto the screen.`, "live");
     }
   } catch (e) {
+    if (diskTimer) clearInterval(diskTimer);
     frame.showOverlay("Boot failed");
     setLive("err", "Failed");
     setStatus(`Boot failed: ${(e as Error).message}`, "err");

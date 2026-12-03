@@ -16,6 +16,32 @@ import type { GuestEngine, InstallResult, LogFn } from "./types";
  */
 
 const ENGINE_BASE = "/engine/";
+/** Android guest assets (kernel + lazily-fetched chunked rootfs), see scripts/build-android-web.sh. */
+export const ANDROID_BASE = "/android/";
+
+export type GuestKind = "linux" | "android";
+
+/** Is the Android guest image being served? (wd-serve.py mounts .build/android-web at /android) */
+export async function androidAvailable(): Promise<boolean> {
+  try {
+    const r = await fetch(ANDROID_BASE + "disk/manifest.bin", { method: "HEAD" });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Android renders in software inside the guest, so we keep the logical width
+ * at ~720px but preserve the chosen device's aspect ratio and density.
+ */
+export function androidGeometry(p: DeviceProfile): { w: number; h: number; dpi: number } {
+  const portraitW = Math.min(p.width, p.height), portraitH = Math.max(p.width, p.height);
+  const w = Math.min(720, portraitW);
+  const h = Math.round((portraitH * w) / portraitW / 2) * 2;
+  const dpi = Math.max(160, Math.round((p.dpi * w) / portraitW));
+  return { w, h, dpi };
+}
 
 // QKeyCode indices for the current engine build (dumped from qapi-types-ui.h).
 const QK: Record<string, number> = {
@@ -55,6 +81,9 @@ export class QemuEngine implements GuestEngine {
   private readyFired = false;
   private cleanup: Array<() => void> = [];
 
+  /** Which guest to boot; set before boot(). */
+  guest: GuestKind = "linux";
+
   async boot(profile: DeviceProfile, canvas: HTMLCanvasElement, log: LogFn): Promise<void> {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
@@ -71,32 +100,84 @@ export class QemuEngine implements GuestEngine {
       log("[engine] " + t);
       this.onProgress?.(t);
     };
-    Module.arguments = [
-      "-nic", "none",
-      "-M", "virt", "-cpu", "cortex-a57", "-m", "512M",
-      "-accel", "tcg,tb-size=256", "-smp", "4",
-      "-kernel", "/pack/Image",
-      "-drive", "file=/pack/rootfs.bin,format=raw,if=virtio",
-      "-device", "virtio-gpu-pci",
-      "-device", "virtio-keyboard-pci",
-      "-device", "virtio-tablet-pci",
-      "-display", "none",
-      "-serial", "null",
-      "-append", "console=tty0 root=/dev/vda rootwait loglevel=8",
-    ];
+    if (this.guest === "android") {
+      await this.prepareAndroid(profile, Module, log);
+    } else {
+      Module.arguments = [
+        "-nic", "none",
+        "-M", "virt", "-cpu", "cortex-a57", "-m", "512M",
+        "-accel", "tcg,tb-size=256", "-smp", "4",
+        "-kernel", "/pack/Image",
+        "-drive", "file=/pack/rootfs.bin,format=raw,if=virtio",
+        "-device", "virtio-gpu-pci",
+        "-device", "virtio-keyboard-pci",
+        "-device", "virtio-tablet-pci",
+        "-display", "none",
+        "-serial", "null",
+        "-append", "console=tty0 root=/dev/vda rootwait loglevel=8",
+      ];
+    }
 
-    log(`[engine] loading qemu-system-aarch64 (wasmfb) for ${profile.name} …`);
-    this.onProgress?.("Downloading engine (~108 MB)…");
-    // load.js registers the guest-image preload into Module.preRun.
-    await loadClassicScript(ENGINE_BASE + "load.js");
+    log(`[engine] loading qemu-system-aarch64 (wasmfb) for ${profile.name} — guest: ${this.guest}`);
+    this.onProgress?.("Downloading engine…");
+    // load.js registers the Linux guest-image preload into Module.preRun.
+    if (this.guest === "linux") await loadClassicScript(ENGINE_BASE + "load.js");
     const mod = await import(/* @vite-ignore */ ENGINE_BASE + "out.js");
     this.onProgress?.("Starting ARM64 guest…");
     this.module = await mod.default(Module);
     log("[engine] running — presenting framebuffer + input");
-    this.onProgress?.("Booting Linux kernel…");
+    this.onProgress?.(this.guest === "android" ? "Booting Android 12 — first boot takes a few minutes…" : "Booting Linux kernel…");
 
     this.startFramebuffer();
     this.startInput();
+  }
+
+  /** Android 12 (redroid) on our binder kernel; rootfs streamed by the wdchunk driver. */
+  private async prepareAndroid(profile: DeviceProfile, Module: any, log: LogFn): Promise<void> {
+    const g = androidGeometry(profile);
+    this.onProgress?.("Downloading Android kernel…");
+    const res = await fetch(ANDROID_BASE + "Image");
+    if (!res.ok) throw new Error(`Android kernel missing (${res.status}) at ${ANDROID_BASE}Image`);
+    const kernel = new Uint8Array(await res.arrayBuffer());
+    log(`[android] kernel ${(kernel.length / 1048576).toFixed(1)} MB; display ${g.w}x${g.h} @ ${g.dpi}dpi`);
+    Module.preRun = Module.preRun || [];
+    Module.preRun.push((m: any) => {
+      const FS = (m && m.FS) || Module.FS;
+      try { FS.mkdir("/pack"); } catch { /* exists */ }
+      FS.writeFile("/pack/Image", kernel);
+    });
+    const append = [
+      "console=ttyAMA0", "root=/dev/vda", "rw", "init=/init",
+      "androidboot.hardware=redroid",
+      `androidboot.redroid_width=${g.w}`, `androidboot.redroid_height=${g.h}`,
+      `androidboot.redroid_dpi=${g.dpi}`,
+      "androidboot.use_redroid_stream=1", "androidboot.use_redroid_vnc=1",
+      "androidboot.use_memfd=1", "androidboot.selinux=permissive",
+      "androidboot.redroid_gpu_mode=guest", "printk.devkmsg=on",
+      "androidboot.webdroid_debug=1",
+    ].join(" ");
+    Module.arguments = [
+      "-nic", "none",
+      // QEMU on a 32-bit host (wasm32) caps guest RAM at 2047 MB; zram covers the rest.
+      "-M", "virt", "-cpu", "cortex-a57", "-m", `${new URLSearchParams(location.search).get("mem") || "2000"}M`,
+      "-accel", "tcg,tb-size=256", "-smp", "4",
+      "-kernel", "/pack/Image",
+      "-drive", `file=wdchunk:${location.origin}${ANDROID_BASE}disk,format=raw,if=virtio`,
+      "-device", `virtio-gpu-pci,xres=${g.w},yres=${g.h}`,
+      "-device", "virtio-keyboard-pci",
+      "-device", "virtio-tablet-pci",
+      "-display", "none",
+      "-serial", "file:/dev/stdout",
+      "-append", append,
+    ];
+  }
+
+  /** wdchunk progress counters: [chunks fetched, cache hits, bytes fetched, dirty bytes]. */
+  diskStats(): number[] | null {
+    const M = this.module;
+    if (!M || !M._wdchunk_get_stats) return null;
+    const p = M._wdchunk_get_stats() >>> 0;
+    return Array.from((M.HEAPF64 as Float64Array).subarray(p >> 3, (p >> 3) + 4));
   }
 
   private startFramebuffer(): void {
@@ -113,7 +194,7 @@ export class QemuEngine implements GuestEngine {
       }
       if (infoPtr) {
         const U32 = M.HEAPU32;
-        const base = infoPtr >> 2;
+        const base = (infoPtr >>> 0) >> 2;
         const magic = U32[base + 0];
         const gen = U32[base + 1];
         const data = U32[base + 2];
