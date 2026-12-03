@@ -24,3 +24,7 @@ service wd_logcat /system/bin/logcat -b main -b system -b crash -v brief -f /dev
 
 on property:ro.boot.webdroid_debug=1
     start wd_logcat
+
+# APK channel (native harness): install + launch staged APKs after boot.
+on property:sys.boot_completed=1
+    exec_background - root root -- /system/bin/sh /vendor/bin/wd-install.sh
