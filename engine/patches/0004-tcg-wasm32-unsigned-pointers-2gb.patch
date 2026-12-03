@@ -1,0 +1,22 @@
+diff --git a/tcg/wasm32.c b/tcg/wasm32.c
+index d60ce4b..275f2cf 100644
+--- a/tcg/wasm32.c
++++ b/tcg/wasm32.c
+@@ -41,7 +41,7 @@ int print_insn_tci(bfd_vma addr, disassemble_info *info)
+ EM_JS(int, instantiate_wasm, (), {
+         const memory_v = new DataView(HEAP8.buffer);
+ 
+-        const tb_ptr = memory_v.getInt32(Module.__wasm32_tb.tb_ptr_ptr, true);
++        const tb_ptr = memory_v.getUint32(Module.__wasm32_tb.tb_ptr_ptr, true); /* pointer: unsigned (heap > 2GB) */
+         const export_vec_size = memory_v.getInt32(tb_ptr + 4, true);
+         const export_vec_begin = tb_ptr + 4 + 4;
+ 
+@@ -231,6 +231,8 @@ int get_core_nums()
+ }
+ 
+ EM_JS(void, init_wasm32_js, (int tb_ptr_ptr, int cur_core_num, int to_remove_instance_ptr, int to_remove_instance_idx_ptr, int instance_garbage_collected_ptr), {
++        /* pointers may be >= 2GB in a large wasm32 heap: make them unsigned */
++        tb_ptr_ptr >>>= 0; to_remove_instance_ptr >>>= 0; to_remove_instance_idx_ptr >>>= 0; instance_garbage_collected_ptr >>>= 0;
+         Module.__wasm32_tb = {
+             tb_ptr_ptr: tb_ptr_ptr,
+             cur_core_num: cur_core_num,

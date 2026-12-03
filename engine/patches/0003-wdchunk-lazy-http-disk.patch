@@ -1,0 +1,377 @@
+diff --git a/block/meson.build b/block/meson.build
+index 59ff6d3..9582f99 100644
+--- a/block/meson.build
++++ b/block/meson.build
+@@ -21,6 +21,7 @@ block_ss.add(files(
+   'mirror.c',
+   'nbd.c',
+   'null.c',
++  'wdchunk.c',
+   'preallocate.c',
+   'progress_meter.c',
+   'qapi.c',
+diff --git a/block/wdchunk.c b/block/wdchunk.c
+new file mode 100644
+index 0000000..7c4fa60
+--- /dev/null
++++ b/block/wdchunk.c
+@@ -0,0 +1,359 @@
++/*
++ * wdchunk — WebDroid lazy chunked block device for QEMU-in-the-browser.
++ *
++ * A multi-GB guest disk (e.g. Android's rootfs) cannot live in the wasm heap.
++ * Instead the image is split offline (scripts/mkchunks.py) into fixed-size
++ * chunk files served by any static web server:
++ *
++ *     <base>/manifest.bin        "WDCH" | u32 version | u32 chunk_size |
++ *                                u64 disk_size | bitmap (1 bit per chunk,
++ *                                set = chunk file exists; clear = all zeroes)
++ *     <base>/c/<index>.bin       chunk bytes (exactly chunk_size, last may be short)
++ *
++ * Reads fetch only the chunks the guest touches, with a synchronous XHR. That is
++ * legal here because QEMU's main loop runs in a Web Worker (PROXY_TO_PTHREAD),
++ * and simple: the coroutine just blocks until the bytes arrive. Clean chunks are
++ * kept in an LRU cache bounded by cache-mb; written chunks are pinned in memory
++ * (the overlay — nothing is ever written back to the server).
++ *
++ * Usage:  -drive file=wdchunk:/android/disk,format=raw,if=virtio
++ *         (optional: file.cache-mb=192)
++ *
++ * Copyright (c) 2026 WebDroid authors. Licensed under the GNU GPL, version 2
++ * or later (same as QEMU).
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "qapi/qmp/qdict.h"
++#include "qapi/qmp/qstring.h"
++#include "qemu/module.h"
++#include "qemu/option.h"
++#include "qemu/cutils.h"
++#include "block/block-io.h"
++#include "block/block_int.h"
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++
++/*
++ * Synchronous GET of `url` into dst[0..maxlen). Returns the byte count, 0 for
++ * 404 (treated as an all-zero chunk), or a negative value on error.
++ * Pointers may be above 2GB in a large wasm32 heap: force them unsigned.
++ */
++EM_JS(int, wd_xhr_get, (const char *url, uint8_t *dst, int maxlen), {
++    url >>>= 0; dst >>>= 0;
++    try {
++        var xhr = new XMLHttpRequest();
++        xhr.open('GET', UTF8ToString(url), false);
++        xhr.responseType = 'arraybuffer';
++        xhr.send(null);
++        if (xhr.status === 404) return 0;
++        if (xhr.status !== 200) return -1000 - xhr.status;
++        var a = new Uint8Array(xhr.response);
++        if (a.length > maxlen) return -2;
++        HEAPU8.set(a, dst);
++        return a.length;
++    } catch (e) {
++        console.error('wdchunk: fetch failed', UTF8ToString(url), e);
++        return -1;
++    }
++});
++
++#endif
++
++/* Progress counters for the UI (fetched chunks, cache hits, bytes, dirty bytes). */
++static double wdchunk_stats[4];
++#ifdef __EMSCRIPTEN__
++EMSCRIPTEN_KEEPALIVE
++#endif
++double *wdchunk_get_stats(void)
++{
++    return wdchunk_stats;
++}
++static void wd_stats_publish(double a, double b, double c, double d)
++{
++    wdchunk_stats[0] = a; wdchunk_stats[1] = b; wdchunk_stats[2] = c; wdchunk_stats[3] = d;
++}
++
++#ifndef __EMSCRIPTEN__
++static int wd_xhr_get(const char *url, uint8_t *dst, int maxlen)
++{
++    /* Native build: allow file paths for testing. */
++    FILE *f = fopen(url, "rb");
++    int n;
++    if (!f) {
++        return 0;
++    }
++    n = fread(dst, 1, maxlen, f);
++    fclose(f);
++    return n;
++}
++#endif
++
++#define WDCHUNK_OPT_URL   "url"
++#define WDCHUNK_OPT_CACHE "cache-mb"
++
++typedef struct {
++    char *base;
++    uint32_t chunk_size;
++    uint64_t size;
++    uint64_t nchunks;
++    uint8_t *present;      /* bitmap from manifest */
++    uint8_t **data;        /* per-chunk buffer or NULL */
++    uint8_t *dirty;        /* per-chunk: written by the guest (pinned) */
++    uint64_t *stamp;       /* per-chunk LRU clock */
++    uint64_t clock;
++    uint64_t clean_bytes, clean_limit, dirty_bytes;
++    uint64_t fetched, hits, fetched_bytes;
++    char *urlbuf;
++} BDRVWdChunkState;
++
++static QemuOptsList runtime_opts = {
++    .name = "wdchunk",
++    .head = QTAILQ_HEAD_INITIALIZER(runtime_opts.head),
++    .desc = {
++        { .name = WDCHUNK_OPT_URL, .type = QEMU_OPT_STRING,
++          .help = "base URL of the chunked image" },
++        { .name = WDCHUNK_OPT_CACHE, .type = QEMU_OPT_NUMBER,
++          .help = "clean-chunk cache size in MiB (default 192)" },
++        { /* end of list */ }
++    },
++};
++
++static void wdchunk_parse_filename(const char *filename, QDict *options,
++                                   Error **errp)
++{
++    const char *p;
++    if (!strstart(filename, "wdchunk:", &p)) {
++        error_setg(errp, "wdchunk filename must start with 'wdchunk:'");
++        return;
++    }
++    qdict_put_str(options, WDCHUNK_OPT_URL, p);
++}
++
++static inline bool bit_get(const uint8_t *bm, uint64_t i)
++{
++    return bm[i >> 3] & (1u << (i & 7));
++}
++
++static void wdchunk_evict(BDRVWdChunkState *s)
++{
++    while (s->clean_bytes > s->clean_limit) {
++        uint64_t best = UINT64_MAX, victim = 0, i;
++        for (i = 0; i < s->nchunks; i++) {
++            if (s->data[i] && !s->dirty[i] && s->stamp[i] < best) {
++                best = s->stamp[i];
++                victim = i;
++            }
++        }
++        if (best == UINT64_MAX) {
++            return;
++        }
++        g_free(s->data[victim]);
++        s->data[victim] = NULL;
++        s->clean_bytes -= s->chunk_size;
++    }
++}
++
++/* Make chunk i resident (fetching it if needed). Returns NULL on fetch error. */
++static uint8_t *wdchunk_load(BDRVWdChunkState *s, uint64_t i)
++{
++    uint8_t *buf;
++    int n;
++
++    if (s->data[i]) {
++        s->stamp[i] = ++s->clock;
++        s->hits++;
++        return s->data[i];
++    }
++    buf = g_malloc0(s->chunk_size);
++    if (bit_get(s->present, i)) {
++        snprintf(s->urlbuf, strlen(s->base) + 40, "%s/c/%" PRIu64 ".bin",
++                 s->base, i);
++        n = wd_xhr_get(s->urlbuf, buf, s->chunk_size);
++        if (n < 0) {
++            g_free(buf);
++            return NULL;
++        }
++        s->fetched++;
++        s->fetched_bytes += n;
++        wd_stats_publish(s->fetched, s->hits, s->fetched_bytes, s->dirty_bytes);
++    }
++    s->data[i] = buf;
++    s->stamp[i] = ++s->clock;
++    s->clean_bytes += s->chunk_size;
++    wdchunk_evict(s);
++    return buf;
++}
++
++static int wdchunk_open(BlockDriverState *bs, QDict *options, int flags,
++                        Error **errp)
++{
++    BDRVWdChunkState *s = bs->opaque;
++    QemuOpts *opts;
++    const char *url;
++    uint8_t *man;
++    int n, ret = 0;
++    uint64_t bmlen;
++    size_t manmax = 1 << 20;
++
++    opts = qemu_opts_create(&runtime_opts, NULL, 0, &error_abort);
++    qemu_opts_absorb_qdict(opts, options, &error_abort);
++    url = qemu_opt_get(opts, WDCHUNK_OPT_URL);
++    if (!url) {
++        error_setg(errp, "wdchunk: missing url");
++        ret = -EINVAL;
++        goto out;
++    }
++    s->base = g_strdup(url);
++    s->clean_limit = qemu_opt_get_number(opts, WDCHUNK_OPT_CACHE, 192) << 20;
++    s->urlbuf = g_malloc(strlen(s->base) + 40);
++
++    man = g_malloc0(manmax);
++    snprintf(s->urlbuf, strlen(s->base) + 40, "%s/manifest.bin", s->base);
++    n = wd_xhr_get(s->urlbuf, man, manmax);
++    if (n < 20 || memcmp(man, "WDCH", 4)) {
++        error_setg(errp, "wdchunk: bad or missing manifest at %s (%d)", s->urlbuf, n);
++        g_free(man);
++        ret = -EIO;
++        goto out;
++    }
++    s->chunk_size = ldl_le_p(man + 8);
++    s->size = ldq_le_p(man + 12);
++    s->nchunks = DIV_ROUND_UP(s->size, s->chunk_size);
++    bmlen = DIV_ROUND_UP(s->nchunks, 8);
++    if (s->chunk_size == 0 || 20 + bmlen > (uint64_t)n) {
++        error_setg(errp, "wdchunk: truncated manifest");
++        g_free(man);
++        ret = -EIO;
++        goto out;
++    }
++    s->present = g_memdup2(man + 20, bmlen);
++    g_free(man);
++    s->data = g_new0(uint8_t *, s->nchunks);
++    s->dirty = g_new0(uint8_t, s->nchunks);
++    s->stamp = g_new0(uint64_t, s->nchunks);
++    bs->supported_write_flags = BDRV_REQ_FUA;
++out:
++    qemu_opts_del(opts);
++    return ret;
++}
++
++static void wdchunk_close(BlockDriverState *bs)
++{
++    BDRVWdChunkState *s = bs->opaque;
++    uint64_t i;
++    for (i = 0; s->data && i < s->nchunks; i++) {
++        g_free(s->data[i]);
++    }
++    g_free(s->data);
++    g_free(s->dirty);
++    g_free(s->stamp);
++    g_free(s->present);
++    g_free(s->base);
++    g_free(s->urlbuf);
++}
++
++static int64_t coroutine_fn wdchunk_co_getlength(BlockDriverState *bs)
++{
++    BDRVWdChunkState *s = bs->opaque;
++    return s->size;
++}
++
++static int coroutine_fn wdchunk_co_preadv(BlockDriverState *bs,
++                                          int64_t offset, int64_t bytes,
++                                          QEMUIOVector *qiov,
++                                          BdrvRequestFlags flags)
++{
++    BDRVWdChunkState *s = bs->opaque;
++    int64_t done = 0;
++
++    while (done < bytes) {
++        uint64_t pos = offset + done;
++        uint64_t i = pos / s->chunk_size;
++        uint64_t in = pos % s->chunk_size;
++        int64_t n = MIN(bytes - done, (int64_t)(s->chunk_size - in));
++
++        if (!s->data[i] && !bit_get(s->present, i)) {
++            qemu_iovec_memset(qiov, done, 0, n);      /* hole: zeroes, no alloc */
++        } else {
++            uint8_t *c = wdchunk_load(s, i);
++            if (!c) {
++                return -EIO;
++            }
++            qemu_iovec_from_buf(qiov, done, c + in, n);
++        }
++        done += n;
++    }
++    return 0;
++}
++
++static int coroutine_fn wdchunk_co_pwritev(BlockDriverState *bs,
++                                           int64_t offset, int64_t bytes,
++                                           QEMUIOVector *qiov,
++                                           BdrvRequestFlags flags)
++{
++    BDRVWdChunkState *s = bs->opaque;
++    int64_t done = 0;
++
++    while (done < bytes) {
++        uint64_t pos = offset + done;
++        uint64_t i = pos / s->chunk_size;
++        uint64_t in = pos % s->chunk_size;
++        int64_t n = MIN(bytes - done, (int64_t)(s->chunk_size - in));
++        uint8_t *c = wdchunk_load(s, i);
++
++        if (!c) {
++            return -EIO;
++        }
++        if (!s->dirty[i]) {
++            s->dirty[i] = 1;                            /* pin: leaves clean LRU */
++            s->clean_bytes -= s->chunk_size;
++            s->dirty_bytes += s->chunk_size;
++        }
++        qemu_iovec_to_buf(qiov, done, c + in, n);
++        done += n;
++    }
++    return 0;
++}
++
++static int coroutine_fn wdchunk_co_flush(BlockDriverState *bs)
++{
++    return 0;
++}
++
++static int wdchunk_reopen_prepare(BDRVReopenState *reopen_state,
++                                  BlockReopenQueue *queue, Error **errp)
++{
++    return 0;
++}
++
++static const char *const wdchunk_strong_runtime_opts[] = {
++    WDCHUNK_OPT_URL,
++    NULL
++};
++
++static BlockDriver bdrv_wdchunk = {
++    .format_name            = "wdchunk",
++    .protocol_name          = "wdchunk",
++    .instance_size          = sizeof(BDRVWdChunkState),
++
++    .bdrv_file_open         = wdchunk_open,
++    .bdrv_close             = wdchunk_close,
++    .bdrv_parse_filename    = wdchunk_parse_filename,
++    .bdrv_co_getlength      = wdchunk_co_getlength,
++
++    .bdrv_co_preadv         = wdchunk_co_preadv,
++    .bdrv_co_pwritev        = wdchunk_co_pwritev,
++    .bdrv_co_flush_to_disk  = wdchunk_co_flush,
++    .bdrv_reopen_prepare    = wdchunk_reopen_prepare,
++
++    .strong_runtime_opts    = wdchunk_strong_runtime_opts,
++};
++
++static void bdrv_wdchunk_init(void)
++{
++    bdrv_register(&bdrv_wdchunk);
++}
++
++block_init(bdrv_wdchunk_init);
