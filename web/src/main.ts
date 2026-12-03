@@ -165,8 +165,19 @@ for (const p of DEVICE_PROFILES) {
   deviceSel.appendChild(o);
 }
 
-const con = new Console();
-consoleHost.appendChild(con.el);
+// Three independent, self-scrolling panels: serial console, logcat, root shell.
+const con = new Console("Kernel · QEMU", { tone: "busy" });
+const logcatCon = new Console("Logcat", { tone: "live", filter: true, maxLines: 5000, placeholder: "Logcat appears once Android's logd is up…" });
+let shellPipe: { write(t: string): boolean } | null = null;
+const shellCon = new Console("ADB shell (root)", {
+  tone: "live",
+  placeholder: "Root shell on the guest (/dev/hvc1) — available once Android's init is up…",
+  onInput: (d) => {
+    if (!shellPipe || !shellPipe.write(d)) shellCon.log("[shell not available yet]");
+  },
+});
+consoleHost.classList.add("panes");
+consoleHost.append(con.el, logcatCon.el, shellCon.el);
 
 let frame = new DeviceFrame(getProfile(deviceSel.value));
 frameHost.appendChild(frame.el);
@@ -270,6 +281,10 @@ bootBtn.addEventListener("click", async () => {
       }
     }
     await engine.boot(profile, frame.canvas, con.log);
+    if (engine instanceof QemuEngine && engine.guest === "android") {
+      engine.openPipe(0, logcatCon.write);
+      shellPipe = engine.openPipe(1, shellCon.write);
+    }
     booted = true;
     setLive("live", "Running");
     if (isReal) {

@@ -1,3 +1,4 @@
+import { WdPipe } from "./pipes";
 import type { DeviceProfile, Orientation } from "../devices/types";
 import type { GuestEngine, InstallResult, LogFn } from "./types";
 
@@ -146,14 +147,18 @@ export class QemuEngine implements GuestEngine {
       try { FS.mkdir("/pack"); } catch { /* exists */ }
       FS.writeFile("/pack/Image", kernel);
     });
+    // redroid's init reads androidboot.* from its *argv* (the container CMD), not
+    // from /proc/cmdline: everything after "--" is handed to /init as arguments.
     const append = [
-      "console=ttyAMA0", "root=/dev/vda", "rw", "init=/init",
+      "console=ttyAMA0", "root=/dev/vda", "rw", "init=/init", "printk.devkmsg=on", "--",
       "androidboot.hardware=redroid",
       `androidboot.redroid_width=${g.w}`, `androidboot.redroid_height=${g.h}`,
       `androidboot.redroid_dpi=${g.dpi}`,
-      "androidboot.use_redroid_stream=1", "androidboot.use_redroid_vnc=1",
+      // hwcomposer.redroid streams frames to /ipc/hwcomposer.sock; our wd-fbsink
+      // (in place of vncserver) copies them to /dev/fb0 -> virtio-gpu -> wasmfb -> canvas.
+      "androidboot.use_redroid_stream=1",
       "androidboot.use_memfd=1", "androidboot.selinux=permissive",
-      "androidboot.redroid_gpu_mode=guest", "printk.devkmsg=on",
+      "androidboot.redroid_gpu_mode=guest",
       "androidboot.webdroid_debug=1",
     ].join(" ");
     Module.arguments = [
@@ -166,10 +171,22 @@ export class QemuEngine implements GuestEngine {
       "-device", `virtio-gpu-pci,xres=${g.w},yres=${g.h}`,
       "-device", "virtio-keyboard-pci",
       "-device", "virtio-tablet-pci",
+      // page panels: wdpipe chardevs (shared-memory rings) -> /dev/hvc0 logcat, /dev/hvc1 shell
+      "-device", "virtio-serial-pci",
+      "-chardev", "wdpipe,id=wdpipe0", "-device", "virtconsole,chardev=wdpipe0,name=webdroid.logcat",
+      "-chardev", "wdpipe,id=wdpipe1", "-device", "virtconsole,chardev=wdpipe1,name=webdroid.shell",
       "-display", "none",
       "-serial", "file:/dev/stdout",
       "-append", append,
     ];
+  }
+
+  /** Shared-memory channel to a guest virtconsole port (0 = logcat, 1 = shell). */
+  openPipe(chan: number, onData: (text: string) => void): WdPipe | null {
+    if (!this.module) return null;
+    const p = new WdPipe(this.module, chan, onData);
+    p.start();
+    return p;
   }
 
   /** wdchunk progress counters: [chunks fetched, cache hits, bytes fetched, dirty bytes]. */
