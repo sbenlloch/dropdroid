@@ -1,0 +1,20 @@
+#!/bin/bash
+# Run INSIDE a build container (as root). Applies the WebDroid overlay to the
+# exported redroid rootfs at $1 (default /and/rrfs), idempotently:
+#   - copies guest/redroid-overlay (mounted at /overlay) as root-owned files
+#   - merges vendor/wd-low-ram.prop into vendor/build.prop (replacing keys)
+#   - (re)stages /and/stage.apk as the boot-time app, if present
+set -e
+R="${1:-/and/rrfs}"
+cp -r --no-preserve=ownership,mode /overlay/. "$R/"
+rm -f "$R/vendor/etc/init/zz-wd-debug.rc"
+P="$R/vendor/wd-low-ram.prop"
+if [ -f "$P" ]; then
+  grep -vE '^\s*(#|$)' "$P" | while IFS='=' read -r k v; do
+    sed -i "/^${k//./\\.}=/d" "$R/vendor/build.prop"
+    echo "$k=$v" >> "$R/vendor/build.prop"
+  done
+fi
+rm -rf "$R/vendor/etc/webdroid/apk"; mkdir -p "$R/vendor/etc/webdroid/apk"
+if [ -f /and/stage.apk ]; then mv /and/stage.apk "$R/vendor/etc/webdroid/apk/app.apk"; echo "apk staged"; fi
+echo "overlay applied"
