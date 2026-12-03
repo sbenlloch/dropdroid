@@ -1,9 +1,9 @@
 diff --git a/chardev/char-wdpipe.c b/chardev/char-wdpipe.c
 new file mode 100644
-index 0000000..b9ae29f
+index 0000000..edaaab1
 --- /dev/null
 +++ b/chardev/char-wdpipe.c
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,180 @@
 +/*
 + * wdpipe — chardev backend that talks to the web page through shared memory.
 + *
@@ -37,7 +37,7 @@ index 0000000..b9ae29f
 +#endif
 +
 +#define WDPIPE_CHANNELS 4
-+#define WDPIPE_OUT_SIZE (512 * 1024)   /* power of two */
++#define WDPIPE_OUT_SIZE (256 * 1024)   /* power of two */
 +#define WDPIPE_IN_SIZE  (16 * 1024)    /* power of two */
 +
 +/* Layout read by the page (web/src/engine/pipes.ts). All counters are free
@@ -56,8 +56,10 @@ index 0000000..b9ae29f
 +} WdPipeShared;
 +
 +static WdPipeShared wdpipe_shared[WDPIPE_CHANNELS];
-+static uint8_t wdpipe_out[WDPIPE_CHANNELS][WDPIPE_OUT_SIZE];
-+static uint8_t wdpipe_in[WDPIPE_CHANNELS][WDPIPE_IN_SIZE];
++/* Rings are allocated when a channel opens (not static): keeps the binary's
++ * static layout, and the heap left for the ~2 GB guest-RAM block, unchanged. */
++static uint8_t *wdpipe_out[WDPIPE_CHANNELS];
++static uint8_t *wdpipe_in[WDPIPE_CHANNELS];
 +
 +WD_EXPORT
 +uint32_t *wdpipe_get_shared(void)
@@ -136,6 +138,10 @@ index 0000000..b9ae29f
 +    }
 +    d->chan = id[n - 1] - '0';
 +    s = &wdpipe_shared[d->chan];
++    if (!wdpipe_out[d->chan]) {
++        wdpipe_out[d->chan] = g_malloc0(WDPIPE_OUT_SIZE);
++        wdpipe_in[d->chan] = g_malloc0(WDPIPE_IN_SIZE);
++    }
 +    s->out_size = WDPIPE_OUT_SIZE;
 +    s->in_size = WDPIPE_IN_SIZE;
 +    s->out_ptr = (uint32_t)(uintptr_t)wdpipe_out[d->chan];

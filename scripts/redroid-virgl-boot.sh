@@ -95,7 +95,7 @@ docker run --rm ${GPU_ARGS[@]+"${GPU_ARGS[@]}"} ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} 
       -kernel /and/Image.android -drive file=/and/redroid.ext4,format=raw,if=virtio \
       ${QGPU} \
       -device virtio-keyboard-pci -device virtio-tablet-pci \
-      -append 'console=ttyAMA0 root=/dev/vda rw init=/init printk.devkmsg=on ${EXTRA_APPEND:-} -- androidboot.hardware=redroid androidboot.redroid_width=${WD_W:-720} androidboot.redroid_height=${WD_H:-1280} androidboot.use_redroid_stream=1 androidboot.redroid_dpi=${WD_DPI:-320} androidboot.use_memfd=1 androidboot.selinux=permissive androidboot.redroid_gpu_mode=${GPU_MODE:-guest} androidboot.webdroid_debug=${WD_DEBUG:-1}' \
+      -append 'console=ttyAMA0 root=/dev/vda rw init=/init printk.devkmsg=on ${EXTRA_APPEND:-} -- androidboot.hardware=redroid androidboot.redroid_width=${WD_W:-720} androidboot.redroid_height=${WD_H:-1280} androidboot.use_redroid_stream=1 androidboot.redroid_dpi=${WD_DPI:-320} androidboot.use_memfd=1 androidboot.selinux=permissive androidboot.redroid_gpu_mode=${GPU_MODE:-guest} androidboot.webdroid_debug=${WD_DEBUG:-1} androidboot.webdroid_shots=1' \
       -monitor unix:/and/mon.sock,server,nowait \
       -nic none -serial file:/and/redroid-virgl-boot.log 2>&1 | grep -v '^$' | head -20 &
     # Screenshot the GPU scanout: once after boot_completed + SETTLE seconds,

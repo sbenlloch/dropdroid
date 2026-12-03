@@ -98,7 +98,9 @@ class Handler(SimpleHTTPRequestHandler):
         if encoding:
             self.send_header("Content-Encoding", encoding)
         self.send_header("Content-Length", str(fs.st_size))
-        if "/c/" in self.path:
+        if self.path.endswith(".json"):
+            self.send_header("Cache-Control", "no-cache")
+        elif "/disk-" in self.path:  # versioned image builds: never change once written
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
         else:
             self.send_header("Cache-Control", "no-cache")

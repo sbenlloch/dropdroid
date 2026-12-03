@@ -1,30 +1,52 @@
 #!/system/bin/sh
-# WebDroid APK channel (native harness): install every APK staged under
-# /vendor/etc/webdroid/apk once Android has booted, then launch the first one.
-# Everything is mirrored to /dev/kmsg so it shows up on the serial log.
+# WebDroid boot-time APK channel. Runs once Android has booted (sys.boot_completed):
+#   - installs every APK staged under /vendor/etc/webdroid/apk (once per APK:
+#     a marker in /data remembers it, so pre-booted images don't reinstall),
+#   - launches the first third-party app,
+#   - androidboot.webdroid_shots=1  (native harness): screencaps for verification,
+#   - androidboot.webdroid_preboot=1 (image build): clean shutdown when done, so
+#     the image ships with first-boot work (package scan, dexopt, installs) done.
+# Everything is mirrored to /dev/kmsg ("webdroid: ...") -> serial log.
 log() { echo "webdroid: $*" > /dev/kmsg; }
 DIR=/vendor/etc/webdroid/apk
-shot() { mkdir -p /data/local/tmp; screencap -p /data/local/tmp/wd-screen$1.png && log "screencap $1 ok"; }
+MARK=/data/local/tmp/webdroid
+mkdir -p $MARK
+shots=$(getprop ro.boot.webdroid_shots)
+preboot=$(getprop ro.boot.webdroid_preboot)
+shot() { [ "$shots" = 1 ] || return 0; screencap -p /data/local/tmp/wd-screen$1.png && log "screencap $1 ok"; }
 # Package manager / launcher may still be settling right after boot_completed.
 sleep 15
 shot 1
-log "display pipeline: $(ps -A -o PID,USER,NAME | grep -E 'fbsink|composer' | tr '\n' ';') ipc: $(ls -la /ipc 2>&1 | tr '\n' ';')"
+log "display pipeline: $(ps -A -o PID,NAME | grep -E 'fbsink|composer' | tr '\n' ';')"
 for apk in "$DIR"/*.apk; do
   [ -f "$apk" ] || continue
+  key="$(basename "$apk")-$(stat -c %s "$apk")"
+  if [ -f "$MARK/$key" ]; then log "already installed: $key"; continue; fi
   log "installing $apk ($(stat -c %s "$apk") bytes)"
   out=$(pm install -r -g "$apk" 2>&1)
   log "pm install: $out"
+  case "$out" in *Success*) touch "$MARK/$key" ;; esac
 done
 pkgs=$(pm list packages -3 2>&1)
 log "third-party packages: $(echo $pkgs)"
 first=$(echo "$pkgs" | head -1 | cut -d: -f2)
-if [ -n "$first" ]; then
+if [ -n "$first" ] && [ "$preboot" != 1 ]; then
   act=$(cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$first" 2>&1 | tail -1)
   log "launching $first -> $act"
   out=$(am start -W -n "$act" 2>&1)
   log "am start: $(echo $out)"
 fi
-sleep 20
-shot 2
+if [ "$shots" = 1 ]; then sleep 20; shot 2; fi
 sync
 log "apk channel done"
+if [ "$preboot" = 1 ]; then
+  # let package manager / dexopt flush, then power off cleanly
+  sleep 20
+  sync
+  log "preboot complete, powering off"
+  # Android's orderly shutdown hangs here (no battery/vold teardown target);
+  # after sync, remount read-only and power off via sysrq: consistent and instant.
+  echo s > /proc/sysrq-trigger; sleep 2
+  echo u > /proc/sysrq-trigger; sleep 2
+  echo o > /proc/sysrq-trigger
+fi

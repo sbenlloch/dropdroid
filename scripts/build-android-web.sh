@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build the browser-served Android guest under .build/android-web/ (gitignored):
-#   Image              our binder/netfilter guest kernel (guest/virt-kernel.Dockerfile)
-#   disk/manifest.bin  + disk/c/<i>.bin.gz  -> redroid ext4 as lazy static chunks
+#   disk.json          {"id": ...} -> the current build (fetched with no-cache)
+#   disk-<id>/Image    our binder/netfilter guest kernel (guest/virt-kernel.Dockerfile)
+#   disk-<id>/manifest.bin + c/<i>.bin.gz -> redroid ext4 as lazy static chunks
+# Builds are immutable and versioned, so chunks can be cached forever (two kept).
 # Served by scripts/wd-serve.py at /android/... and read by QEMU's wdchunk driver.
 #
 # Usage: [APK=apks/foo.apk] bash scripts/build-android-web.sh
@@ -16,17 +18,39 @@ FREE_MB="${FREE_MB:-1400}"            # room for /data (dex2oat, installs)
 mkdir -p "$WEB"
 [ -d "$AND/rrfs" ] || { echo "missing $AND/rrfs: run scripts/redroid-native-boot.sh first"; exit 1; }
 [ -f "$KIMG" ] || { echo "missing kernel $KIMG"; exit 1; }
-cp "$KIMG" "$WEB/Image"
+ID="$(date -u +%Y%m%d%H%M%S)"           # build id -> /android/disk-<id>/ (cache-safe)
+D="disk-$ID"
 rm -f "$AND/stage.apk"; [ -n "${APK:-}" ] && cp "$APK" "$AND/stage.apk"
 
+# PREBOOT=1 (default): boot the image once natively before chunking it, so the
+# browser starts from a *second* boot: package scan, dexopt, first-boot setup and
+# the staged APK install are already done (wd-install.sh powers off when finished).
+PREBOOT="${PREBOOT:-1}"
 docker run --rm -v "$AND":/and -v "$WEB":/web -v "$ROOT/guest/redroid-overlay":/overlay:ro \
-  -v "$ROOT/scripts":/scripts:ro "$IMG" bash -lc "
+  -v "$ROOT/scripts":/scripts:ro -v "$(dirname "$KIMG")":/kimg:ro "$IMG" bash -lc "
   set -e
   bash /scripts/apply-overlay.sh /and/rrfs
   SZ=\$(du -sm /and/rrfs | cut -f1); SZ=\$((SZ + $FREE_MB))
   rm -f /web/redroid.ext4
   mke2fs -q -t ext4 -d /and/rrfs -r 1 -N 0 -m 0 /web/redroid.ext4 \${SZ}M
-  python3 /scripts/mkchunks.py /web/redroid.ext4 /web/disk
+  if [ '$PREBOOT' = 1 ]; then
+    echo '== preboot (native TCG, same geometry/cmdline as the browser) =='
+    timeout 420 /src/qemu-9.1.0/build/qemu-system-aarch64 -M virt -cpu cortex-a57 -m 2000M -smp 4 -accel tcg \
+      -kernel /kimg/$(basename "$KIMG") -drive file=/web/redroid.ext4,format=raw,if=virtio \
+      -device virtio-gpu-pci,xres=720,yres=1616 -display none -nic none -no-reboot \
+      -device virtio-keyboard-pci -device virtio-tablet-pci \
+      -serial file:/web/preboot.log \
+      -append 'console=ttyAMA0 root=/dev/vda rw init=/init printk.devkmsg=on -- androidboot.hardware=redroid androidboot.redroid_width=720 androidboot.redroid_height=1616 androidboot.redroid_dpi=281 androidboot.use_redroid_stream=1 androidboot.use_memfd=1 androidboot.selinux=permissive androidboot.redroid_gpu_mode=guest androidboot.webdroid_debug=1 androidboot.webdroid_preboot=1' || true
+    grep -a 'webdroid:' /web/preboot.log | cut -c1-160
+    grep -aq 'preboot complete' /web/preboot.log || { echo 'PREBOOT FAILED (see .build/android-web/preboot.log)'; exit 1; }
+    e2fsck -fy /web/redroid.ext4 >/dev/null 2>&1 || true
+  fi
+  python3 /scripts/mkchunks.py /web/redroid.ext4 /web/$D
   rm -f /web/redroid.ext4
   chown -R $(id -u):$(id -g) /web"
-du -sh "$WEB/disk" "$WEB/Image"
+cp "$KIMG" "$WEB/$D/Image"
+echo "{\"id\": \"$ID\"}" > "$WEB/disk.json"     # switch the site to the new build
+# keep only the newest two builds
+ls -1d "$WEB"/disk-* | sort | head -n -2 | xargs -r rm -rf
+rm -rf "$WEB/disk" "$WEB/Image"                   # pre-versioning layout
+du -sh "$WEB/$D"; cat "$WEB/disk.json"

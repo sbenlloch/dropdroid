@@ -4,5 +4,7 @@
 [ -c /dev/hvc1 ] || exec sleep 2147483647
 export HOME=/data/local/tmp TERM=dumb PS1='webdroid:${PWD} # '
 cd /data/local/tmp 2>/dev/null || cd /
-# setsid -c: new session with hvc1 as controlling tty, so Ctrl-C reaches the job
-exec /system/bin/setsid -c /system/bin/sh -i 0<>/dev/hvc1 1>&0 2>&0
+# setsid -c: new session with hvc1 as controlling tty, so Ctrl-C reaches the job.
+# -w: toybox setsid forks when already a group leader (every init service) and the
+# parent would exit at once; wait so init keeps tracking the shell.
+exec /system/bin/setsid -cw /system/bin/sh -i 0<>/dev/hvc1 1>&0 2>&0

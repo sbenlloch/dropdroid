@@ -4,3 +4,7 @@ ro.lmk.use_psi=true
 ro.lmk.use_minfree_levels=false
 dalvik.vm.heapgrowthlimit=128m
 dalvik.vm.heapsize=256m
+# Emulated in a browser tab the system runs ~20x slower than a phone: scale
+# system_server's Watchdog (60 s) and ANR timeouts (Build.HW_TIMEOUT_MULTIPLIER,
+# the knob Android 12 provides for emulators) so slowness isn't treated as a hang.
+ro.hw_timeout_multiplier=20

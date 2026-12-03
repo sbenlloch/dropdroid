@@ -23,9 +23,22 @@ export const ANDROID_BASE = "/android/";
 export type GuestKind = "linux" | "android";
 
 /** Is the Android guest image being served? (wd-serve.py mounts .build/android-web at /android) */
+/** Current Android image build: { id } -> /android/disk-<id>/ (content-versioned,
+ *  so chunks can be cached forever without ever mixing two builds). */
+async function androidBuild(): Promise<{ id: string } | null> {
+  try {
+    const r = await fetch(ANDROID_BASE + "disk.json", { cache: "no-cache" });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function androidAvailable(): Promise<boolean> {
   try {
-    const r = await fetch(ANDROID_BASE + "disk/manifest.bin", { method: "HEAD" });
+    const b = await androidBuild();
+    if (!b) return false;
+    const r = await fetch(`${ANDROID_BASE}disk-${b.id}/manifest.bin`, { method: "HEAD" });
     return r.ok;
   } catch {
     return false;
@@ -137,9 +150,13 @@ export class QemuEngine implements GuestEngine {
   private async prepareAndroid(profile: DeviceProfile, Module: any, log: LogFn): Promise<void> {
     const g = androidGeometry(profile);
     this.onProgress?.("Downloading Android kernel…");
-    const res = await fetch(ANDROID_BASE + "Image");
-    if (!res.ok) throw new Error(`Android kernel missing (${res.status}) at ${ANDROID_BASE}Image`);
+    const build = await androidBuild();
+    if (!build) throw new Error(`Android image not served (${ANDROID_BASE}disk.json missing)`);
+    const DISK = `${ANDROID_BASE}disk-${build.id}/`;
+    const res = await fetch(DISK + "Image");
+    if (!res.ok) throw new Error(`Android kernel missing (${res.status}) at ${DISK}Image`);
     const kernel = new Uint8Array(await res.arrayBuffer());
+    log(`[android] image build ${build.id}`);
     log(`[android] kernel ${(kernel.length / 1048576).toFixed(1)} MB; display ${g.w}x${g.h} @ ${g.dpi}dpi`);
     Module.preRun = Module.preRun || [];
     Module.preRun.push((m: any) => {
@@ -161,20 +178,23 @@ export class QemuEngine implements GuestEngine {
       "androidboot.redroid_gpu_mode=guest",
       "androidboot.webdroid_debug=1",
     ].join(" ");
+    const qs = new URLSearchParams(location.search);
     Module.arguments = [
       "-nic", "none",
       // QEMU on a 32-bit host (wasm32) caps guest RAM at 2047 MB; zram covers the rest.
-      "-M", "virt", "-cpu", "cortex-a57", "-m", `${new URLSearchParams(location.search).get("mem") || "2000"}M`,
-      "-accel", "tcg,tb-size=256", "-smp", "4",
+      "-M", "virt", "-cpu", "cortex-a57", "-m", `${qs.get("mem") || "2000"}M`,
+      "-accel", `tcg,tb-size=${qs.get("tb") || "256"}`, "-smp", qs.get("smp") || "4",
       "-kernel", "/pack/Image",
-      "-drive", `file=wdchunk:${location.origin}${ANDROID_BASE}disk,format=raw,if=virtio`,
+      "-drive", `file=wdchunk:${location.origin}${DISK.slice(0, -1)},format=raw,if=virtio`,
       "-device", `virtio-gpu-pci,xres=${g.w},yres=${g.h}`,
       "-device", "virtio-keyboard-pci",
       "-device", "virtio-tablet-pci",
       // page panels: wdpipe chardevs (shared-memory rings) -> /dev/hvc0 logcat, /dev/hvc1 shell
-      "-device", "virtio-serial-pci",
-      "-chardev", "wdpipe,id=wdpipe0", "-device", "virtconsole,chardev=wdpipe0,name=webdroid.logcat",
-      "-chardev", "wdpipe,id=wdpipe1", "-device", "virtconsole,chardev=wdpipe1,name=webdroid.shell",
+      ...(qs.has("nopipes") ? [] : [
+        "-device", "virtio-serial-pci",
+        "-chardev", "wdpipe,id=wdpipe0", "-device", "virtconsole,chardev=wdpipe0,name=webdroid.logcat",
+        "-chardev", "wdpipe,id=wdpipe1", "-device", "virtconsole,chardev=wdpipe1,name=webdroid.shell",
+      ]),
       "-display", "none",
       "-serial", "file:/dev/stdout",
       "-append", append,
