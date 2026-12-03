@@ -1,0 +1,192 @@
+diff --git a/chardev/char-wdpipe.c b/chardev/char-wdpipe.c
+new file mode 100644
+index 0000000..b9ae29f
+--- /dev/null
++++ b/chardev/char-wdpipe.c
+@@ -0,0 +1,174 @@
++/*
++ * wdpipe — chardev backend that talks to the web page through shared memory.
++ *
++ * WebDroid shows three independent streams next to the phone: the kernel
++ * serial console, logcat, and an interactive root shell ("adb shell"). The
++ * latter two are virtconsole ports (/dev/hvc0, /dev/hvc1 in the guest) backed by
++ * this chardev. Like ui/wasmfb.c, the whole wasm heap is a SharedArrayBuffer,
++ * so each channel is just a pair of byte rings in static memory:
++ *
++ *   out ring: QEMU (producer) -> page (consumer, polls)      guest output
++ *   in  ring: page (producer) -> QEMU (consumer, 20 ms timer) keystrokes
++ *
++ * Usage: -chardev wdpipe,id=wdpipe0 -device virtconsole,chardev=wdpipe0
++ * The channel number is the trailing digit of the id (0..WDPIPE_CHANNELS-1).
++ * No QAPI changes: chardevs are looked up by class name "chardev-wdpipe".
++ *
++ * Output never blocks the guest: if the page is not draining (tab hidden), the
++ * oldest bytes are overwritten and `dropped` is bumped so the UI can say so.
++ */
++#include "qemu/osdep.h"
++#include "chardev/char.h"
++#include "qemu/module.h"
++#include "qemu/timer.h"
++#include "qapi/error.h"
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#define WD_EXPORT EMSCRIPTEN_KEEPALIVE
++#else
++#define WD_EXPORT
++#endif
++
++#define WDPIPE_CHANNELS 4
++#define WDPIPE_OUT_SIZE (512 * 1024)   /* power of two */
++#define WDPIPE_IN_SIZE  (16 * 1024)    /* power of two */
++
++/* Layout read by the page (web/src/engine/pipes.ts). All counters are free
++ * running u32 byte counts; index = counter & (size - 1). */
++typedef struct WdPipeShared {
++    uint32_t magic;        /* 0x57445031 "WDP1" once the channel is open */
++    uint32_t out_size;
++    uint32_t out_head;     /* written by QEMU */
++    uint32_t out_dropped;
++    uint32_t in_size;
++    uint32_t in_head;      /* written by the page */
++    uint32_t in_tail;      /* written by QEMU */
++    uint32_t out_ptr;      /* heap offset of out bytes */
++    uint32_t in_ptr;       /* heap offset of in bytes */
++    uint32_t _pad[7];
++} WdPipeShared;
++
++static WdPipeShared wdpipe_shared[WDPIPE_CHANNELS];
++static uint8_t wdpipe_out[WDPIPE_CHANNELS][WDPIPE_OUT_SIZE];
++static uint8_t wdpipe_in[WDPIPE_CHANNELS][WDPIPE_IN_SIZE];
++
++WD_EXPORT
++uint32_t *wdpipe_get_shared(void)
++{
++    return (uint32_t *)wdpipe_shared;
++}
++
++typedef struct WdPipeChardev {
++    Chardev parent;
++    int chan;
++    QEMUTimer *timer;
++} WdPipeChardev;
++
++#define TYPE_CHARDEV_WDPIPE "chardev-wdpipe"
++OBJECT_DECLARE_SIMPLE_TYPE(WdPipeChardev, CHARDEV_WDPIPE)
++
++static int wdpipe_chr_write(Chardev *chr, const uint8_t *buf, int len)
++{
++    WdPipeChardev *d = CHARDEV_WDPIPE(chr);
++    WdPipeShared *s = &wdpipe_shared[d->chan];
++    uint8_t *ring = wdpipe_out[d->chan];
++    uint32_t head = qatomic_read(&s->out_head);
++    int i;
++
++    for (i = 0; i < len; i++) {
++        ring[(head + i) & (WDPIPE_OUT_SIZE - 1)] = buf[i];
++    }
++    if (len > WDPIPE_OUT_SIZE) {
++        qatomic_add(&s->out_dropped, len - WDPIPE_OUT_SIZE);
++    }
++    qatomic_store_release(&s->out_head, head + len);
++    return len;
++}
++
++static void wdpipe_poll(void *opaque)
++{
++    WdPipeChardev *d = opaque;
++    Chardev *chr = CHARDEV(d);
++    WdPipeShared *s = &wdpipe_shared[d->chan];
++    uint8_t *ring = wdpipe_in[d->chan];
++    uint32_t head = qatomic_load_acquire(&s->in_head);
++    uint32_t tail = s->in_tail;
++    uint8_t tmp[256];
++
++    while (tail != head) {
++        int room = qemu_chr_be_can_write(chr);
++        uint32_t avail = head - tail;
++        int n, i;
++
++        if (room <= 0) {
++            break;
++        }
++        n = MIN(MIN((uint32_t)room, avail), sizeof(tmp));
++        for (i = 0; i < n; i++) {
++            tmp[i] = ring[(tail + i) & (WDPIPE_IN_SIZE - 1)];
++        }
++        qemu_chr_be_write(chr, tmp, n);
++        tail += n;
++    }
++    qatomic_store_release(&s->in_tail, tail);
++    timer_mod(d->timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 20);
++}
++
++static void wdpipe_chr_open(Chardev *chr, ChardevBackend *backend,
++                            bool *be_opened, Error **errp)
++{
++    WdPipeChardev *d = CHARDEV_WDPIPE(chr);
++    const char *id = chr->label ? chr->label : "";
++    size_t n = strlen(id);
++    WdPipeShared *s;
++
++    if (n == 0 || id[n - 1] < '0' || id[n - 1] >= '0' + WDPIPE_CHANNELS) {
++        error_setg(errp, "wdpipe: id must end with a channel digit 0..%d",
++                   WDPIPE_CHANNELS - 1);
++        return;
++    }
++    d->chan = id[n - 1] - '0';
++    s = &wdpipe_shared[d->chan];
++    s->out_size = WDPIPE_OUT_SIZE;
++    s->in_size = WDPIPE_IN_SIZE;
++    s->out_ptr = (uint32_t)(uintptr_t)wdpipe_out[d->chan];
++    s->in_ptr = (uint32_t)(uintptr_t)wdpipe_in[d->chan];
++    qatomic_store_release(&s->magic, 0x57445031);
++
++    d->timer = timer_new_ms(QEMU_CLOCK_REALTIME, wdpipe_poll, d);
++    timer_mod(d->timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 20);
++    *be_opened = true;
++}
++
++static void wdpipe_chr_finalize(Object *obj)
++{
++    WdPipeChardev *d = CHARDEV_WDPIPE(obj);
++
++    if (d->timer) {
++        timer_free(d->timer);
++    }
++}
++
++static void char_wdpipe_class_init(ObjectClass *oc, void *data)
++{
++    ChardevClass *cc = CHARDEV_CLASS(oc);
++
++    cc->open = wdpipe_chr_open;
++    cc->chr_write = wdpipe_chr_write;
++}
++
++static const TypeInfo char_wdpipe_type_info = {
++    .name = TYPE_CHARDEV_WDPIPE,
++    .parent = TYPE_CHARDEV,
++    .instance_size = sizeof(WdPipeChardev),
++    .instance_finalize = wdpipe_chr_finalize,
++    .class_init = char_wdpipe_class_init,
++};
++
++static void register_types(void)
++{
++    type_register_static(&char_wdpipe_type_info);
++}
++
++type_init(register_types);
+diff --git a/chardev/meson.build b/chardev/meson.build
+index 6d56ad3..20801a6 100644
+--- a/chardev/meson.build
++++ b/chardev/meson.build
+@@ -10,6 +10,7 @@ chardev_ss.add(files(
+   'char-socket.c',
+   'char-stdio.c',
+   'char-udp.c',
++  'char-wdpipe.c',
+   'char.c',
+ ))
+ chardev_ss.add(when: 'CONFIG_POSIX', if_true: [files(
