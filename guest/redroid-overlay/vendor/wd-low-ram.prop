@@ -1,0 +1,6 @@
+# merged into vendor/build.prop by the image builders (WebDroid low-RAM tuning)
+ro.config.low_ram=true
+ro.lmk.use_psi=true
+ro.lmk.use_minfree_levels=false
+dalvik.vm.heapgrowthlimit=128m
+dalvik.vm.heapsize=256m

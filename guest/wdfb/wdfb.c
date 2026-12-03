@@ -45,8 +45,8 @@ static void fb_init(void) {
   fb = mmap(0, fix.smem_len, PROT_RW, MAP_SHARED, fd, 0);
   if (fb == (void *)-1) { fb_state = -1; __android_log_print(6, "wdfb", "mmap fb0 failed"); return; }
   fb_state = 1;
-  __android_log_print(4, "wdfb", "fb0 %ux%u bpp=%u stride=%u", var.xres, var.yres,
-                      var.bits_per_pixel, fix.line_length);
+  __android_log_print(4, "wdfb", "fb0 %ux%u bpp=%u stride=%u r@%u b@%u", var.xres, var.yres,
+                      var.bits_per_pixel, fix.line_length, var.red.offset, var.blue.offset);
 }
 
 static void blit(const unsigned char *src, int w, int h) {
@@ -63,7 +63,10 @@ static void blit(const unsigned char *src, int w, int h) {
     unsigned int *drow = (unsigned int *)(fb + (unsigned long)(y + oy) * fix.line_length) + ox;
     for (unsigned x = 0; x < sw; x++) {
       const unsigned char *p = srow + (unsigned long)((unsigned long)x * w / sw) * 4;
-      drow[x] = 0xff000000u | ((unsigned)p[0] << 16) | ((unsigned)p[1] << 8) | p[2];
+      /* redroid's vncserver swizzles in its shader: readback bytes are B,G,R,A.
+       * virtio-gpu scans out XRGB8888 (verified against an in-guest screencap;
+       * the fbdev var offsets are not trustworthy here, so don't use them). */
+      drow[x] = 0xff000000u | ((unsigned)p[2] << 16) | ((unsigned)p[1] << 8) | p[0];
     }
   }
 }

@@ -28,3 +28,17 @@ on property:ro.boot.webdroid_debug=1
 # APK channel (native harness): install + launch staged APKs after boot.
 on property:sys.boot_completed=1
     exec_background - root root -- /system/bin/sh /vendor/bin/wd-install.sh
+
+# Low-memory guests (the browser gives Android ~2 GB, no disk swap): compressed
+# swap in RAM, exactly what low-RAM phones do. Without it the guest thrashes and
+# freezes shortly after boot_completed.
+on early-boot
+    write /sys/block/zram0/comp_algorithm lz4
+    write /sys/block/zram0/disksize 1073741824
+    exec -- /system/bin/mkswap /dev/block/zram0
+    exec -- /system/bin/swapon /dev/block/zram0
+    write /proc/sys/vm/swappiness 100
+
+# virtio keyboard/tablet nodes (see wd-input.sh); runs after coldboot, before inputflinger
+on init
+    exec -- /system/bin/sh /vendor/bin/wd-input.sh

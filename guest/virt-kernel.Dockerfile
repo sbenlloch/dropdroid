@@ -32,6 +32,7 @@ RUN ./scripts/config \
     --enable BRIDGE --enable VETH --enable IPV6 \
     --enable TMPFS --enable TMPFS_POSIX_ACL
 # Android userspace needs (found by booting redroid, see docs/07-status.md):
+#  - <=2 GB guests (the browser) thrash and freeze without swap -> zram (+ LZ4)
 #  - vold aborts without /sys/fs/fuse/connections      -> FUSE_FS
 #  - netd exits: "iptables ... unable to initialize table 'filter'" -> legacy
 #    iptables + the xt matches netd programs (built-in: Android loads no modules)
@@ -54,14 +55,16 @@ RUN ./scripts/config \
     --enable NETFILTER_XT_TARGET_MARK --enable NETFILTER_XT_TARGET_CONNMARK --enable NETFILTER_XT_TARGET_CT \
     --enable NETFILTER_XT_TARGET_NFLOG --enable NETFILTER_XT_TARGET_IDLETIMER --enable NETFILTER_XT_TARGET_TCPMSS \
     --enable NETFILTER_XT_TARGET_CLASSIFY --enable NETFILTER_XT_TARGET_TRACE \
-    --enable NETFILTER_NETLINK_LOG --enable NETFILTER_NETLINK_QUEUE
+    --enable NETFILTER_NETLINK_LOG --enable NETFILTER_NETLINK_QUEUE \
+    --enable SWAP --enable ZRAM --enable ZSMALLOC --enable CRYPTO_LZ4 --enable CRYPTO_LZO \
+    --enable ZRAM_DEF_COMP_LZ4
 RUN make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 # defconfig leaves most netfilter as =m; Android loads no modules -> force built-in.
 RUN sed -i -E 's/^(CONFIG_(NETFILTER|NF_|NFT_|IP_NF|IP6_NF|IP_SET|IP_VS|FUSE)[A-Z0-9_]*)=m$/\1=y/' .config \
  && make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 # Fail the build loudly if the Android/container symbols did not stick.
 RUN set -e; for s in CONFIG_ANDROID_BINDER_IPC CONFIG_ANDROID_BINDERFS CONFIG_USER_NS CONFIG_OVERLAY_FS \
-      CONFIG_FUSE_FS CONFIG_IP_NF_IPTABLES CONFIG_IP_NF_FILTER CONFIG_IP6_NF_FILTER CONFIG_NETFILTER_XT_MATCH_BPF CONFIG_PSI; do \
+      CONFIG_FUSE_FS CONFIG_IP_NF_IPTABLES CONFIG_IP_NF_FILTER CONFIG_IP6_NF_FILTER CONFIG_NETFILTER_XT_MATCH_BPF CONFIG_PSI CONFIG_ZRAM; do \
       grep -q "^$s=y" .config || { echo "MISSING $s"; exit 1; }; done; \
     echo "android-container configs OK:"; grep -E "ANDROID|BINDERFS|USER_NS|OVERLAY_FS" .config | sort
 RUN make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) Image

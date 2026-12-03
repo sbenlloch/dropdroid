@@ -80,11 +80,8 @@ fi
 
 rm -f "$AND/stage.apk"; [ -n "${APK:-}" ] && cp "$APK" "$AND/stage.apk"
 echo "== rebuild clean ext4 from rootfs (fresh /data each run) =="
-docker run --rm -v "$AND":/and -v "$ROOT/guest/redroid-overlay":/overlay:ro "$IMG" bash -lc '
-  rm -f /and/rrfs/vendor/etc/init/zz-wd-debug.rc
-  cp -r --no-preserve=ownership,mode /overlay/. /and/rrfs/ && echo overlay applied
-  rm -rf /and/rrfs/vendor/etc/webdroid/apk; mkdir -p /and/rrfs/vendor/etc/webdroid/apk
-  [ -f /and/stage.apk ] && mv /and/stage.apk /and/rrfs/vendor/etc/webdroid/apk/app.apk && echo "apk staged"
+docker run --rm -v "$AND":/and -v "$ROOT/guest/redroid-overlay":/overlay:ro -v "$ROOT/scripts":/scripts:ro "$IMG" bash -lc '
+  bash /scripts/apply-overlay.sh /and/rrfs
   SZ=$(du -sm /and/rrfs | cut -f1); SZ=$((SZ + 1400)); rm -f /and/redroid.ext4
   mke2fs -q -t ext4 -d /and/rrfs -r 1 -N 0 -m 0 /and/redroid.ext4 ${SZ}M && echo ext4 ok'
 
@@ -94,7 +91,7 @@ docker run --rm ${GPU_ARGS[@]+"${GPU_ARGS[@]}"} ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} 
   "$IMG" bash -lc "
     rm -f /and/screen*.ppm /and/mon.sock
     timeout ${BOOT_SECS} /src/qemu-9.1.0/build/qemu-system-aarch64 \
-      -M virt -cpu cortex-a57 -m 4096M -smp 4 -accel tcg \
+      -M virt -cpu cortex-a57 -m ${WD_MEM:-4096M} -smp ${WD_SMP:-4} -accel tcg \
       -kernel /and/Image.android -drive file=/and/redroid.ext4,format=raw,if=virtio \
       ${QGPU} \
       -device virtio-keyboard-pci -device virtio-tablet-pci \
