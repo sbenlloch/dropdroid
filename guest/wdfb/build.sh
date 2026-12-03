@@ -15,3 +15,11 @@ docker run --rm -v "$ROOT":/w -w /w ubuntu:24.04 bash -lc '
     -L/tmp/blib -lc -ldl -llog
   aarch64-linux-gnu-readelf -d guest/redroid-overlay/vendor/lib64/libwdfb.so | grep -E "NEEDED|SONAME"
   aarch64-linux-gnu-nm -D guest/redroid-overlay/vendor/lib64/libwdfb.so | grep -E " T | U "'
+
+# wd-fbsink: static (glibc) so it needs nothing from bionic
+docker run --rm -v "$ROOT":/w -w /w ubuntu:24.04 bash -lc '
+  set -e
+  command -v aarch64-linux-gnu-gcc >/dev/null || { apt-get update -qq && apt-get install -y -qq gcc-aarch64-linux-gnu linux-libc-dev-arm64-cross >/dev/null; }
+  aarch64-linux-gnu-gcc -O2 -static -Wall -o guest/redroid-overlay/vendor/bin/wd-fbsink guest/wdfb/wd-fbsink.c
+  aarch64-linux-gnu-strip guest/redroid-overlay/vendor/bin/wd-fbsink
+  ls -la guest/redroid-overlay/vendor/bin/wd-fbsink'

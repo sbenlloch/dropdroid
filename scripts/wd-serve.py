@@ -29,6 +29,9 @@ mimetypes.add_type("text/javascript", ".js")
 mimetypes.add_type("text/javascript", ".mjs")
 
 
+LOG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".build", "browser-logs")
+
+
 class Handler(SimpleHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -41,6 +44,21 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         super().end_headers()
+
+    def do_POST(self):
+        """Dev aid: POST /__log/<name> stores the body in .build/browser-logs/<name>.
+        Lets a test harness pull the full guest log out of the page. Only for
+        loopback clients; the deployed site is plain static hosting."""
+        if not self.path.startswith("/__log/") or self.client_address[0] not in ("127.0.0.1", "::1"):
+            self.send_error(404)
+            return
+        name = os.path.basename(self.path[len("/__log/"):]) or "log.txt"
+        n = int(self.headers.get("Content-Length", "0"))
+        os.makedirs(LOG_DIR, exist_ok=True)
+        with open(os.path.join(LOG_DIR, name), "wb") as f:
+            f.write(self.rfile.read(n))
+        self.send_response(204)
+        self.end_headers()
 
     def translate_path(self, path):
         path = urllib.parse.unquote(path.split("?", 1)[0].split("#", 1)[0])

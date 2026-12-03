@@ -1,10 +1,13 @@
-# Overrides redroid's vncserver.rc (WebDroid overlay). Same service, plus
-# libwdfb.so preloaded: it taps every frame the vncserver reads back with
-# glReadPixels and copies it to /dev/fb0 -> virtio-gpu -> wasmfb -> canvas.
-# libvncserver still listens on :5900 (harmless; no NIC in the browser).
-service vendor.vncserver /vendor/bin/vncserver
-    setenv LD_PRELOAD /vendor/lib64/libwdfb.so
+# Overrides redroid's vncserver.rc (WebDroid overlay).
+# hwcomposer.redroid (use_redroid_stream=1) streams every composed frame over
+# /ipc/hwcomposer.sock. redroid's consumer is vncserver (GLES import +
+# glReadPixels for VNC clients). WebDroid uses wd-fbsink instead: it mmaps each
+# frame buffer and copies it to /dev/fb0 (virtio-gpu -> wasmfb -> page canvas).
+# No VNC client, no GL readback. Source: guest/wdfb/wd-fbsink.c
+service vendor.vncserver /vendor/bin/wd-fbsink
+    user root
+    group root graphics system
     disabled
 
-on property:ro.boot.use_redroid_stream=1 && property:ro.boot.use_redroid_vnc=1
+on property:ro.boot.use_redroid_stream=1
     start vendor.vncserver

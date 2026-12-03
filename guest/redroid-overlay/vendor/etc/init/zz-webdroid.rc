@@ -14,15 +14,17 @@ on early-boot
     chmod 0666 /dev/dri/card0
     chmod 0666 /dev/dri/renderD128
 
-# Debug aid: mirror logcat warnings/errors to the kernel log (-> serial).
-# Enabled with androidboot.webdroid_debug=1.
-service wd_logcat /system/bin/logcat -b main -b system -b crash -v brief -f /dev/kmsg *:W
-    class core
+# Debug aid: mirror logcat warnings/errors (incl. the crash buffer, where debuggerd
+# writes tombstones) to the kernel log -> serial console -> page/harness log.
+# Enabled with androidboot.webdroid_debug=1. Through sh: `logcat -f /dev/kmsg`
+# writes nothing (it treats the target as a rotating regular file).
+service wd_logcat /system/bin/sh -c "exec /system/bin/logcat -b main -b system -b crash -v brief *:W > /dev/kmsg"
     user root
     group root log
     disabled
+    oneshot
 
-on property:ro.boot.webdroid_debug=1
+on property:ro.boot.webdroid_debug=1 && property:init.svc.logd=running
     start wd_logcat
 
 # APK channel (native harness): install + launch staged APKs after boot.
@@ -42,3 +44,21 @@ on early-boot
 # virtio keyboard/tablet nodes (see wd-input.sh); runs after coldboot, before inputflinger
 on init
     exec -- /system/bin/sh /vendor/bin/wd-input.sh
+
+# Page panels (browser only; both scripts idle if the ports are missing):
+#   /dev/hvc0 -> "Logcat" panel, /dev/hvc1 -> "ADB shell" panel.
+service wd_logcat_hvc /system/bin/sh /vendor/bin/wd-logcat-hvc.sh
+    user root
+    group root log
+    disabled
+
+service wd_shell /system/bin/sh /vendor/bin/wd-shell.sh
+    user root
+    group root shell log graphics input inet sdcard_rw
+    disabled
+
+on property:init.svc.logd=running
+    start wd_logcat_hvc
+
+on post-fs-data
+    start wd_shell

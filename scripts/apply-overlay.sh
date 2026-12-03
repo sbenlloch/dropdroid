@@ -8,6 +8,9 @@ set -e
 R="${1:-/and/rrfs}"
 cp -r --no-preserve=ownership,mode /overlay/. "$R/"
 rm -f "$R/vendor/etc/init/zz-wd-debug.rc"
+# --no-preserve=mode drops exec bits on new files: our binaries/scripts need them
+chmod 0755 "$R"/vendor/bin/wd-*
+chmod 0644 "$R"/vendor/etc/init/*.rc "$R"/vendor/usr/idc/*.idc 2>/dev/null || true
 P="$R/vendor/wd-low-ram.prop"
 if [ -f "$P" ]; then
   grep -vE '^\s*(#|$)' "$P" | while IFS='=' read -r k v; do

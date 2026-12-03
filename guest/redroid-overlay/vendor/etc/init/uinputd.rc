@@ -1,0 +1,8 @@
+# Overrides redroid's uinputd.rc (WebDroid overlay).
+# uinputd feeds VNC clients' input through /dev/uinput. WebDroid has no VNC
+# client: touch and keys arrive through QEMU's virtio tablet/keyboard. Our kernel
+# has no uinput, so uinputd exits 254 and, with redroid's
+# `onrestart restart zygote`, kills zygote every few seconds (no boot_completed).
+service vendor.uinputd /vendor/bin/uinputd
+    disabled
+    oneshot

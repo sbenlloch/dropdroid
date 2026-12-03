@@ -8,6 +8,7 @@ shot() { mkdir -p /data/local/tmp; screencap -p /data/local/tmp/wd-screen$1.png 
 # Package manager / launcher may still be settling right after boot_completed.
 sleep 15
 shot 1
+log "display pipeline: $(ps -A -o PID,USER,NAME | grep -E 'fbsink|composer' | tr '\n' ';') ipc: $(ls -la /ipc 2>&1 | tr '\n' ';')"
 for apk in "$DIR"/*.apk; do
   [ -f "$apk" ] || continue
   log "installing $apk ($(stat -c %s "$apk") bytes)"
