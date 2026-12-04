@@ -2,7 +2,9 @@
 """Validate an instant-on snapshot natively: restore it with the native engine
 fork (same as the browser) and check the guest runs (VM status, logcat flowing).
 Usage: wd-restore-test.py QEMU KERNEL DISK STATE_DIR OUTDIR [seconds] [--cont]
-                          [--shell "CMD"]   run CMD in the guest's shell port, print output"""
+                          [--shell "CMD"]   run CMD in the guest's shell port, print output
+                          [--cold]          boot instead of restoring (STATE_DIR ignored), e.g.
+                                            to compare against another QEMU build"""
 import os, socket, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(__file__))
 import importlib
@@ -16,7 +18,9 @@ args = snap.qemu_args(qemu, kernel, disk, f"{out}/serial.txt", qmp, 720, 1616, 2
 args = [a.replace("null,id=wdpipe0", f"file,id=wdpipe0,path={out}/hvc0.txt")
          .replace("null,id=wdpipe1", f"socket,id=wdpipe1,path={shsock},server=on,wait=off" if shell
                   else f"file,id=wdpipe1,path={out}/hvc1.txt") for a in args]
-args += ["-incoming", f"file:wdstate:{state}"]
+cold = "--cold" in sys.argv
+if not cold:
+    args += ["-incoming", f"file:wdstate:{state}"]
 t0 = time.time()
 p = subprocess.Popen(args)
 q = snap.QMP(qmp)
@@ -33,10 +37,14 @@ if shell:
         except OSError:
             time.sleep(0.2)
     sh.settimeout(1.0)
+    if cold:   # wait for the guest to boot ("snapshot ready" marks the app settled)
+        while b"webdroid: snapshot ready" not in open(f"{out}/serial.txt", "rb").read():
+            time.sleep(3)
     time.sleep(5)
-    sh.sendall(b"\n" + shell.encode() + b"; echo WD-SHELL-DONE\n")
+    # the marker only exists once the shell has *run* the line (the tty echoes it)
+    sh.sendall(b"\n" + shell.encode() + b"; echo WD-SHELL-DONE-$((6*7))\n")
     buf, end = b"", time.time() + secs
-    while time.time() < end and buf.count(b"WD-SHELL-DONE") < 2:
+    while time.time() < end and b"WD-SHELL-DONE-42" not in buf:
         try:
             buf += sh.recv(65536)
         except socket.timeout:
