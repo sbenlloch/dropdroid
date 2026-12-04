@@ -304,3 +304,60 @@ remaining product work.
 4. **Phase 3 APK channel**: once Android runs, inject the dropped APK over
    virtio-9p/-blk and `pm install` — the drop UX is already in the product;
    `installApk()` returns "needs Android guest" until then.
+
+---
+
+## ✅ Android 12 boots without GPU; the browser pipeline is complete (2026-12-03)
+
+The virgl/NVIDIA path above turned out to be **unnecessary**. redroid's
+`gpu_mode=guest` renders in software. Its `hwcomposer.redroid` streams frames
+over a socket, and our own `wd-fbsink` copies them to the virtio-gpu
+framebuffer, which the existing 2D `wasmfb` path already paints. The details
+are in **[docs/10](10-android-in-browser.md)**.
+
+**Native, under the browser's exact configuration** (TCG, 2000 MB, zram,
+720×1616 @ 281 dpi, 2D virtio-gpu):
+
+- `boot_completed` at about 66–70 s;
+- the launcher is on fb0 with correct colours
+  (`docs/images/android12-fbsink-native.png`);
+- the a sample app APK installs ("pm install: Success").
+
+**In the browser (Chrome, qemu-wasm, 4 vCPU MTTCG):**
+
+- **Working:**
+  - the kernel boots;
+  - Android init, zram, SurfaceFlinger, the hwcomposer stream and `wd-fbsink`
+    come up;
+  - zygote starts and system_server reaches the PackageManager and
+    service start-up.
+- **Panes:**
+  - the serial log, live **logcat** (`/dev/hvc0`) and an interactive **root
+    shell** (`/dev/hvc1`) all work;
+  - a shell check returned `uid=0(root)`, DPI 281 and timeout multiplier 20.
+- **Disk:** about 450 MB is streamed lazily before system_server starts. The
+  image is pre-booted and versioned.
+- **Speed:** roughly 20× slower than native TCG. Zygote preloading spends
+  about 80 s verifying the classes of updatable mainline modules on every
+  boot, because odrefresh does not run under redroid.
+
+**Fixed along the way** (each is described in docs/10):
+
+- `androidboot.*` has to be passed as init argv;
+- `uinputd` was restarting zygote in a loop;
+- libffi and the TB-JIT glue broke on pointers above 2 GB;
+- the heap contiguity needed for the 2 GB guest RAM;
+- mixed chunk builds from browser caching (fixed by versioning);
+- the system_server Watchdog under slowness (`ro.hw_timeout_multiplier=20`);
+- the toybox `setsid` fork issue in the shell service;
+- the O(n²) log console.
+
+**Open:**
+
+- **Zygote SIGSEGV in the browser only.** It happens in the main thread right
+  after class preloading (`SEGV_MAPERR`); crash_dump cannot attach. The suspect
+  is the graphics-driver warm-up, a software-GL JIT running under the wasm TCG
+  backend. Experiments are running with `ro.zygote.disable_gl_preload=true` and
+  with `?smp=1`.
+- Boot time: compiling the mainline boot extensions (odrefresh) into the
+  pre-booted image would remove the 80 s of verification per boot.

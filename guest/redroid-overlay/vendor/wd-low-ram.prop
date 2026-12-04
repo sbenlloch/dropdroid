@@ -8,3 +8,10 @@ dalvik.vm.heapsize=256m
 # system_server's Watchdog (60 s) and ANR timeouts (Build.HW_TIMEOUT_MULTIPLIER,
 # the knob Android 12 provides for emulators) so slowness isn't treated as a hang.
 ro.hw_timeout_multiplier=20
+# ART JIT off: in the browser engine zygote segfaults (same address every boot)
+# just past its dual-mapped JIT code cache (memfd:jit-zygote-cache). The boot
+# classpath is AOT already; apps are compiled fully AOT at install instead
+# (pm.dexopt.install=speed), which also avoids JIT work under emulation.
+dalvik.vm.usejit=false
+pm.dexopt.install=speed
+pm.dexopt.bg-dexopt=speed
