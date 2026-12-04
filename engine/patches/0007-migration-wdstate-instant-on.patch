@@ -1,0 +1,373 @@
+diff --git a/migration/file.c b/migration/file.c
+index 5d4975f..7002567 100644
+--- a/migration/file.c
++++ b/migration/file.c
+@@ -14,6 +14,7 @@
+ #include "io/channel-file.h"
+ #include "io/channel-util.h"
+ #include "trace.h"
++#include "wdstate.h"
+ 
+ #define OFFSET_OPTION ",offset="
+ 
+@@ -78,6 +79,20 @@ void file_start_incoming_migration(FileMigrationArgs *file_args, Error **errp)
+ 
+     trace_migration_file_incoming(filename);
+ 
++    /* WebDroid: file:wdstate:<url-or-dir> = chunked, compressed saved VM */
++    if (g_str_has_prefix(filename, "wdstate:")) {
++        ioc = wdstate_channel_new(filename + strlen("wdstate:"), errp);
++        if (!ioc) {
++            return;
++        }
++        qio_channel_set_name(ioc, "migration-wdstate-incoming");
++        qio_channel_add_watch_full(ioc, G_IO_IN,
++                                   file_accept_incoming_migration,
++                                   NULL, NULL,
++                                   g_main_context_get_thread_default());
++        return;
++    }
++
+     fioc = qio_channel_file_new_path(filename, O_RDONLY, 0, errp);
+     if (!fioc) {
+         return;
+diff --git a/migration/meson.build b/migration/meson.build
+index 92b1cc4..1ee0eba 100644
+--- a/migration/meson.build
++++ b/migration/meson.build
+@@ -17,6 +17,7 @@ system_ss.add(files(
+   'exec.c',
+   'fd.c',
+   'file.c',
++  'wdstate.c',
+   'global_state.c',
+   'migration-hmp-cmds.c',
+   'migration.c',
+diff --git a/migration/wdstate.c b/migration/wdstate.c
+new file mode 100644
+index 0000000..3e65ca8
+--- /dev/null
++++ b/migration/wdstate.c
+@@ -0,0 +1,310 @@
++/*
++ * wdstate — restore a saved VM from static, chunked, compressed files.
++ *
++ * WebDroid's "instant-on": instead of cold-booting Android in the browser
++ * (tens of minutes under TCG-in-wasm), the page restores a VM that was booted
++ * natively with the very same QEMU, machine and devices, and saved once it was
++ * on screen (`migrate file:state.bin`). The migration stream is cut into the
++ * same static layout as the disk (scripts/mkchunks.py):
++ *
++ *     <base>/manifest.bin   "WDCH" | u32 version | u32 chunk_size | u64 size | bitmap
++ *     <base>/c/<i>.bin.gz   gzip of chunk i; absent (all-zero) chunks are synthesised
++ *
++ * and read back here as a QIOChannel for `-incoming file:wdstate:<base>`.
++ * Zero RAM pages are already a few bytes each in the stream, and the remaining
++ * chunks are gzip'd, so a 2 GB guest restores from a fraction of that.
++ *
++ *   browser (Emscripten): <base> is a URL; chunks come by sync XHR from QEMU's
++ *                         own thread (the server sends c/<i>.bin.gz as c/<i>.bin
++ *                         with Content-Encoding: gzip, the browser inflates).
++ *   native:               <base> is a directory; chunks are inflated with zlib.
++ *                         Used to validate a snapshot before shipping it.
++ *
++ * Progress is exported for the page: wdstate_get_stats() -> double[4] =
++ * { bytes consumed, stream size, chunks fetched, bytes fetched }.
++ */
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "io/channel.h"
++#include "qemu/module.h"
++#include "qom/object.h"
++#include "wdstate.h"
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++
++EM_JS(int, wdstate_xhr_get, (const char *url, uint8_t *dst, int maxlen), {
++    url >>>= 0; dst >>>= 0;
++    try {
++        var xhr = new XMLHttpRequest();
++        xhr.open('GET', UTF8ToString(url), false);
++        xhr.responseType = 'arraybuffer';
++        xhr.send(null);
++        if (xhr.status !== 200) return -1000 - xhr.status;
++        var a = new Uint8Array(xhr.response);
++        if (a.length > maxlen) return -2;
++        HEAPU8.set(a, dst);
++        return a.length;
++    } catch (e) {
++        console.error('wdstate: fetch failed', UTF8ToString(url), e);
++        return -1;
++    }
++});
++#define WD_EXPORT EMSCRIPTEN_KEEPALIVE
++#else
++#include <zlib.h>
++#define WD_EXPORT
++#endif
++
++#define TYPE_QIO_CHANNEL_WDSTATE "qio-channel-wdstate"
++OBJECT_DECLARE_SIMPLE_TYPE(QIOChannelWdState, QIO_CHANNEL_WDSTATE)
++
++struct QIOChannelWdState {
++    QIOChannel parent;
++    char *base;
++    uint32_t chunk_size;
++    uint64_t size;
++    uint64_t nchunks;
++    uint8_t *present;
++    uint8_t *buf;          /* current chunk */
++    int64_t cur;           /* index of the chunk in buf, -1 = none */
++    uint64_t offset;       /* stream position */
++};
++
++static double wdstate_stats[4];
++double *wdstate_get_stats(void);
++
++WD_EXPORT double *wdstate_get_stats(void)
++{
++    return wdstate_stats;
++}
++
++/* Fetch <base>/<rel> into dst (at most maxlen bytes). Returns length or < 0. */
++static int wdstate_fetch(QIOChannelWdState *s, const char *rel, uint8_t *dst,
++                         int maxlen)
++{
++    g_autofree char *path = g_strdup_printf("%s/%s", s->base, rel);
++#ifdef __EMSCRIPTEN__
++    return wdstate_xhr_get(path, dst, maxlen);
++#else
++    g_autofree char *gz = g_strdup_printf("%s.gz", path);
++    gzFile f = gzopen(access(gz, R_OK) == 0 ? gz : path, "rb");
++    int n = 0, r;
++
++    if (!f) {
++        return -1;
++    }
++    while (n < maxlen && (r = gzread(f, dst + n, maxlen - n)) > 0) {
++        n += r;
++    }
++    gzclose(f);
++    return n;
++#endif
++}
++
++static int wdstate_load(QIOChannelWdState *s, uint64_t idx, Error **errp)
++{
++    uint64_t len = MIN((uint64_t)s->chunk_size, s->size - idx * s->chunk_size);
++
++    if (s->cur == (int64_t)idx) {
++        return 0;
++    }
++    if (s->present[idx / 8] & (1u << (idx % 8))) {
++        g_autofree char *rel = g_strdup_printf("c/%" PRIu64 ".bin", idx);
++        int n = wdstate_fetch(s, rel, s->buf, s->chunk_size);
++        if (n < 0 || (uint64_t)n != len) {
++            error_setg(errp, "wdstate: chunk %" PRIu64 " of %s: got %d, want %"
++                       PRIu64, idx, s->base, n, len);
++            return -1;
++        }
++        wdstate_stats[2] += 1;
++        wdstate_stats[3] += n;
++    } else {
++        memset(s->buf, 0, len);
++    }
++    s->cur = idx;
++    return 0;
++}
++
++QIOChannel *wdstate_channel_new(const char *base, Error **errp)
++{
++    QIOChannelWdState *s = QIO_CHANNEL_WDSTATE(object_new(TYPE_QIO_CHANNEL_WDSTATE));
++    const int max = 1 << 20;   /* manifest: 20-byte header + 1 bit per chunk */
++    g_autofree uint8_t *m = g_malloc(max);
++    uint64_t bm;
++    int n;
++
++    s->base = g_strdup(base);
++    s->cur = -1;
++    /* one request for the whole manifest (the XHR path rejects partial reads) */
++    n = wdstate_fetch(s, "manifest.bin", m, max);
++    if (n < 20 || memcmp(m, "WDCH", 4) != 0) {
++        error_setg(errp, "wdstate: bad or missing manifest at %s (%d)", base, n);
++        goto fail;
++    }
++    s->chunk_size = ldl_le_p(m + 8);
++    s->size = ldq_le_p(m + 12);
++    if (!s->chunk_size || s->chunk_size > (64u << 20)) {
++        error_setg(errp, "wdstate: bad chunk size %u", s->chunk_size);
++        goto fail;
++    }
++    s->nchunks = DIV_ROUND_UP(s->size, s->chunk_size);
++    bm = DIV_ROUND_UP(s->nchunks, 8);
++    if ((uint64_t)n < 20 + bm) {
++        error_setg(errp, "wdstate: truncated manifest at %s", base);
++        goto fail;
++    }
++    s->present = g_memdup2(m + 20, bm);
++    s->buf = g_malloc(s->chunk_size);
++    wdstate_stats[0] = 0;
++    wdstate_stats[1] = (double)s->size;
++    return QIO_CHANNEL(s);
++
++fail:
++    object_unref(OBJECT(s));
++    return NULL;
++}
++
++static ssize_t wdstate_readv(QIOChannel *ioc, const struct iovec *iov,
++                             size_t niov, int **fds, size_t *nfds, int flags,
++                             Error **errp)
++{
++    QIOChannelWdState *s = QIO_CHANNEL_WDSTATE(ioc);
++    ssize_t ret = 0;
++
++    for (size_t i = 0; i < niov; i++) {
++        uint8_t *dst = iov[i].iov_base;
++        size_t want = iov[i].iov_len;
++
++        while (want && s->offset < s->size) {
++            uint64_t idx = s->offset / s->chunk_size;
++            uint64_t in = s->offset % s->chunk_size;
++            uint64_t len = MIN((uint64_t)s->chunk_size,
++                               s->size - idx * s->chunk_size);
++            size_t n;
++
++            if (wdstate_load(s, idx, errp) < 0) {
++                return ret ? ret : -1;
++            }
++            n = MIN(want, len - in);
++            memcpy(dst, s->buf + in, n);
++            dst += n;
++            want -= n;
++            ret += n;
++            s->offset += n;
++        }
++        if (want) {
++            break;      /* end of stream */
++        }
++    }
++    wdstate_stats[0] = (double)s->offset;
++    return ret;
++}
++
++static ssize_t wdstate_writev(QIOChannel *ioc, const struct iovec *iov,
++                              size_t niov, int *fds, size_t nfds, int flags,
++                              Error **errp)
++{
++    error_setg(errp, "wdstate: read-only channel");
++    return -1;
++}
++
++static int wdstate_set_blocking(QIOChannel *ioc, bool enabled, Error **errp)
++{
++    return 0;
++}
++
++static int wdstate_close(QIOChannel *ioc, Error **errp)
++{
++    QIOChannelWdState *s = QIO_CHANNEL_WDSTATE(ioc);
++
++    g_free(s->buf);
++    s->buf = NULL;
++    s->cur = -1;
++    return 0;
++}
++
++static void wdstate_finalize(Object *obj)
++{
++    QIOChannelWdState *s = QIO_CHANNEL_WDSTATE(obj);
++
++    g_free(s->base);
++    g_free(s->present);
++    g_free(s->buf);
++}
++
++/* Always-ready GSource: reads never block (they fetch synchronously). */
++typedef struct {
++    GSource parent;
++    QIOChannel *ioc;
++    GIOCondition condition;
++} WdStateSource;
++
++static gboolean wdstate_source_prepare(GSource *source, gint *timeout)
++{
++    *timeout = -1;
++    return G_IO_IN & ((WdStateSource *)source)->condition;
++}
++
++static gboolean wdstate_source_check(GSource *source)
++{
++    return G_IO_IN & ((WdStateSource *)source)->condition;
++}
++
++static gboolean wdstate_source_dispatch(GSource *source, GSourceFunc callback,
++                                        gpointer user_data)
++{
++    WdStateSource *ws = (WdStateSource *)source;
++
++    return ((QIOChannelFunc)callback)(ws->ioc, G_IO_IN & ws->condition,
++                                      user_data);
++}
++
++static void wdstate_source_finalize(GSource *source)
++{
++    object_unref(OBJECT(((WdStateSource *)source)->ioc));
++}
++
++static GSourceFuncs wdstate_source_funcs = {
++    wdstate_source_prepare,
++    wdstate_source_check,
++    wdstate_source_dispatch,
++    wdstate_source_finalize,
++};
++
++static GSource *wdstate_create_watch(QIOChannel *ioc, GIOCondition condition)
++{
++    GSource *source = g_source_new(&wdstate_source_funcs, sizeof(WdStateSource));
++    WdStateSource *ws = (WdStateSource *)source;
++
++    ws->ioc = ioc;
++    object_ref(OBJECT(ioc));
++    ws->condition = condition;
++    return source;
++}
++
++static void wdstate_class_init(ObjectClass *klass, void *data)
++{
++    QIOChannelClass *k = QIO_CHANNEL_CLASS(klass);
++
++    k->io_readv = wdstate_readv;
++    k->io_writev = wdstate_writev;
++    k->io_set_blocking = wdstate_set_blocking;
++    k->io_close = wdstate_close;
++    k->io_create_watch = wdstate_create_watch;
++}
++
++static const TypeInfo wdstate_info = {
++    .parent = TYPE_QIO_CHANNEL,
++    .name = TYPE_QIO_CHANNEL_WDSTATE,
++    .instance_size = sizeof(QIOChannelWdState),
++    .instance_finalize = wdstate_finalize,
++    .class_init = wdstate_class_init,
++};
++
++static void wdstate_register_types(void)
++{
++    type_register_static(&wdstate_info);
++}
++
++type_init(wdstate_register_types);
+diff --git a/migration/wdstate.h b/migration/wdstate.h
+new file mode 100644
+index 0000000..896620b
+--- /dev/null
++++ b/migration/wdstate.h
+@@ -0,0 +1,6 @@
++#ifndef MIGRATION_WDSTATE_H
++#define MIGRATION_WDSTATE_H
++#include "io/channel.h"
++/* Read-only channel over a chunked, compressed saved-VM stream (see wdstate.c). */
++QIOChannel *wdstate_channel_new(const char *base, Error **errp);
++#endif

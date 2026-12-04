@@ -123,6 +123,56 @@ which corrupts the filesystem silently. An earlier "zygote SIGSEGV" run was
 very likely this. Builds already running keep their own `disk-<id>`, so
 rebuilding while a tab is booting is safe. The two newest builds are kept.
 
+## Instant-on: restore a running Android instead of booting it
+
+A cold boot in the browser takes over 30 minutes, about 20 times slower than
+native TCG. Most of that work is the same on every visit: kernel, init,
+zygote preload, system_server, the launcher and the app's first frames. So we
+do that work **once, at build time**, and ship the result.
+
+**How it works:**
+
+1. `scripts/build-native-engine.sh` compiles **the engine fork itself**
+   (`.build/qemu-wasm`, QEMU 8.2 + our patches) for x86-64 into
+   `.build/qemu-native`. The browser and the build therefore run the same
+   device models and the same migration format. A stock QEMU 9.1 could not
+   produce a stream that 8.2 accepts.
+2. `scripts/wd-snapshot.py` boots the pre-booted image with **the browser's
+   exact machine**: same `-M/-cpu/-m/-smp`, the same devices in the same order
+   (so the PCI slots match), and the same virtconsoles. Chardevs are host-side
+   only and are not migrated: here they are `null`, in the page they are the
+   wdpipe panes.
+3. The guest decides when it is ready. With `androidboot.webdroid_snapshot=1`,
+   `wd-install.sh` launches the app, lets it settle, runs `sync`, drops the
+   clean page cache and compacts memory, then logs `webdroid: snapshot ready`.
+   The script runs `stop`, then `migrate file:state.bin`, then `quit` over QMP.
+4. The disk is chunked **after** the snapshot, so RAM and disk describe the
+   same moment. The state goes to `disk-<id>/state/`, in the same static
+   layout as the disk (`manifest.bin` plus gzip chunks).
+5. The page passes `-incoming file:wdstate:<origin>/android/disk-<id>/state`.
+   `migration/wdstate.c` (engine patch 0007) is a new read-only `QIOChannel`.
+   It reads the stream chunk by chunk:
+   - in the browser, with sync XHR from QEMU's own thread;
+   - natively, from local files with zlib, which lets us validate a snapshot.
+
+**Keeping the stream small:**
+
+- QEMU writes zero pages as a few bytes.
+- The guest kernel runs with `init_on_free=1`, so freed memory is zero.
+- Clean page cache is dropped before saving; anything still needed is
+  re-read lazily from the disk chunks.
+- The chunks are gzip'd.
+
+The first snapshot of a 2000 MB guest (Android 12 with a sample app open) is
+1189 MB raw and 285 MB to download.
+
+**Limits:**
+
+- A snapshot is valid for one display geometry (`disk.json` → `state`).
+  Other device profiles, or `?cold=1`, boot normally.
+- Guest clocks resume from the saved moment; Android adjusts its wall clock
+  as it does after a suspend.
+
 ## Timeouts
 
 Under emulation, Android runs about 20 times slower than on a phone, so

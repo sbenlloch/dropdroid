@@ -1,9 +1,9 @@
 diff --git a/chardev/char-wdpipe.c b/chardev/char-wdpipe.c
 new file mode 100644
-index 0000000..edaaab1
+index 0000000..a4f6888
 --- /dev/null
 +++ b/chardev/char-wdpipe.c
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,181 @@
 +/*
 + * wdpipe — chardev backend that talks to the web page through shared memory.
 + *
@@ -61,6 +61,7 @@ index 0000000..edaaab1
 +static uint8_t *wdpipe_out[WDPIPE_CHANNELS];
 +static uint8_t *wdpipe_in[WDPIPE_CHANNELS];
 +
++uint32_t *wdpipe_get_shared(void);
 +WD_EXPORT
 +uint32_t *wdpipe_get_shared(void)
 +{

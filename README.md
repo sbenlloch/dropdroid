@@ -1,9 +1,12 @@
 # WebDroid — run ARM Android APKs in your browser
 
-> **Status: a real ARM64 guest boots & is interactive in-browser, framed in the
-> device UI (Phase 1–2 engine + Phase 4 product done); the Android-GSI swap is the
-> remaining frontier.** This is a research-grade project. Read
-> ["Honest limits"](#honest-limits) before expecting it to run your favorite app.
+> **Status: real Android 12 (ARM64) runs in the browser, with a real app.**
+> The page restores an Android that was already running, with the app open
+> ("instant-on", our own technique). The app is on screen about 10 s after
+> pressing Boot, instead of a 30-minute cold boot under emulation. Touch, live
+> logcat and a root shell all work. This is a research-grade project: the UI
+> responds about 20× slower than a phone. Read ["Honest limits"](#honest-limits)
+> before expecting it to run your favorite app.
 
 WebDroid is a **100% static web app** (no backend, all compute in the browser)
 that aims to let you **drag & drop an APK and run it for real** on an emulated
@@ -92,9 +95,13 @@ artifacts into `web/public/engine/`.
    see [`docs/07-status.md`](docs/07-status.md), [`docs/09-display-blocker.md`](docs/09-display-blocker.md)
 4. **Product:** real engine framed in the device UI (Pixel-class skin, dropdown,
    orientation, boot console, APK drop zone) ✅
-3. **APK drag-and-drop install + persistence** ⏭ (needs the Android guest first)
-   · **Android GSI boot** ⏭ (the crux — slow/big/uncertain; you are here)
-5. Stretch: newer Android, GPU accel, audio, boot snapshots
+3. **Android in the browser** ✅ (redroid Android 12, software rendering).
+   - The page shows three panes: kernel log, logcat and a root shell.
+   - **Instant-on**: the page restores a saved VM, streamed as compressed
+     static chunks (see [`docs/10`](docs/10-android-in-browser.md)).
+   - **Build-time APK install**, pre-booted and AOT-compiled ✅.
+   - **Runtime drag-and-drop install + persistence** ⏭ (you are here).
+5. Stretch: newer Android, GPU accel, audio, faster TCG→wasm
 
 ## Licensing
 

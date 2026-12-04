@@ -35,3 +35,4 @@ web/public/engine/
 
 # User-dropped APKs for testing (not source)
 apks/
+__pycache__/

@@ -17,6 +17,9 @@ shot() { [ "$shots" = 1 ] || return 0; screencap -p /data/local/tmp/wd-screen$1.
 # Package manager / launcher may still be settling right after boot_completed.
 sleep 15
 shot 1
+# Under emulation everything is "slow": never cover the app with ANR /
+# "isn't responding" dialogs (stored in /data, so the preboot sets it once).
+[ "$(settings get global hide_error_dialogs)" = 1 ] || settings put global hide_error_dialogs 1
 log "display pipeline: $(ps -A -o PID,NAME | grep -E 'fbsink|composer' | tr '\n' ';')"
 for apk in "$DIR"/*.apk; do
   [ -f "$apk" ] || continue
@@ -49,4 +52,16 @@ if [ "$preboot" = 1 ]; then
   echo s > /proc/sysrq-trigger; sleep 2
   echo u > /proc/sysrq-trigger; sleep 2
   echo o > /proc/sysrq-trigger
+fi
+if [ "$(getprop ro.boot.webdroid_snapshot)" = 1 ]; then
+  # Instant-on (scripts/wd-snapshot.py): let the app finish its first frames,
+  # then shrink what the saved RAM has to carry: drop clean page cache (it is
+  # re-read lazily from the disk chunks if needed) and compact. The kernel runs
+  # with init_on_free=1, so every freed page is zero -> ~free in the stream.
+  sleep 40
+  sync
+  echo 3 > /proc/sys/vm/drop_caches
+  echo 1 > /proc/sys/vm/compact_memory
+  sleep 3
+  log "snapshot ready ($(grep -E 'MemFree|^Cached' /proc/meminfo | tr -s ' ' | tr '\n' ' '))"
 fi

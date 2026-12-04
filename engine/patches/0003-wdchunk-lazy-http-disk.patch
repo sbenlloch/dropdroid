@@ -12,10 +12,10 @@ index 59ff6d3..9582f99 100644
    'qapi.c',
 diff --git a/block/wdchunk.c b/block/wdchunk.c
 new file mode 100644
-index 0000000..7c4fa60
+index 0000000..2bfc915
 --- /dev/null
 +++ b/block/wdchunk.c
-@@ -0,0 +1,359 @@
+@@ -0,0 +1,360 @@
 +/*
 + * wdchunk — WebDroid lazy chunked block device for QEMU-in-the-browser.
 + *
@@ -81,6 +81,7 @@ index 0000000..7c4fa60
 +
 +/* Progress counters for the UI (fetched chunks, cache hits, bytes, dirty bytes). */
 +static double wdchunk_stats[4];
++double *wdchunk_get_stats(void);
 +#ifdef __EMSCRIPTEN__
 +EMSCRIPTEN_KEEPALIVE
 +#endif

@@ -25,7 +25,14 @@ export type GuestKind = "linux" | "android";
 /** Is the Android guest image being served? (wd-serve.py mounts .build/android-web at /android) */
 /** Current Android image build: { id } -> /android/disk-<id>/ (content-versioned,
  *  so chunks can be cached forever without ever mixing two builds). */
-async function androidBuild(): Promise<{ id: string } | null> {
+/** disk.json: current image build, plus the saved running VM if the build has one. */
+interface AndroidBuild {
+  id: string;
+  /** "instant-on": a VM saved natively once the app was up, for this display geometry. */
+  state?: { w: number; h: number; dpi: number };
+}
+
+async function androidBuild(): Promise<AndroidBuild | null> {
   try {
     const r = await fetch(ANDROID_BASE + "disk.json", { cache: "no-cache" });
     return r.ok ? await r.json() : null;
@@ -157,6 +164,15 @@ export class QemuEngine implements GuestEngine {
     if (!res.ok) throw new Error(`Android kernel missing (${res.status}) at ${DISK}Image`);
     const kernel = new Uint8Array(await res.arrayBuffer());
     log(`[android] image build ${build.id}`);
+    // Instant-on: restore the saved VM (same QEMU, machine and devices, booted
+    // natively until the app was on screen) instead of booting for minutes.
+    // Only valid for the geometry it was saved with; ?cold=1 forces a boot.
+    const qs0 = new URLSearchParams(location.search);
+    const st = build.state;
+    this.restoring = !!st && st.w === g.w && st.h === g.h && st.dpi === g.dpi && !qs0.has("cold");
+    log(this.restoring
+      ? `[android] instant-on: restoring the saved VM (${DISK}state/)`
+      : `[android] cold boot${st ? " (saved VM is for another display geometry)" : ""}`);
     log(`[android] kernel ${(kernel.length / 1048576).toFixed(1)} MB; display ${g.w}x${g.h} @ ${g.dpi}dpi`);
     Module.preRun = Module.preRun || [];
     Module.preRun.push((m: any) => {
@@ -198,6 +214,7 @@ export class QemuEngine implements GuestEngine {
       "-display", "none",
       "-serial", "file:/dev/stdout",
       "-append", append,
+      ...(this.restoring ? ["-incoming", `file:wdstate:${location.origin}${DISK}state`] : []),
     ];
   }
 
@@ -207,6 +224,17 @@ export class QemuEngine implements GuestEngine {
     const p = new WdPipe(this.module, chan, onData);
     p.start();
     return p;
+  }
+
+  /** True while the page restores a saved VM instead of booting. */
+  restoring = false;
+
+  /** wdstate restore progress: [bytes consumed, stream size, chunks fetched, bytes fetched]. */
+  restoreStats(): number[] | null {
+    const M = this.module;
+    if (!M || !M._wdstate_get_stats) return null;
+    const p = M._wdstate_get_stats() >>> 0;
+    return Array.from((M.HEAPF64 as Float64Array).subarray(p >> 3, (p >> 3) + 4));
   }
 
   /** wdchunk progress counters: [chunks fetched, cache hits, bytes fetched, dirty bytes]. */

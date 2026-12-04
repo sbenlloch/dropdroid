@@ -272,10 +272,20 @@ bootBtn.addEventListener("click", async () => {
       if (engine.guest === "android") {
         const t0 = performance.now();
         diskTimer = window.setInterval(() => {
+          const secs = Math.round((performance.now() - t0) / 1000);
+          const rs = engine.restoring ? engine.restoreStats() : null;
+          if (rs && rs[1] > 0 && rs[0] < rs[1]) {
+            const pct = Math.floor((100 * rs[0]) / rs[1]);
+            setStatus(`Instant-on · restoring the running Android · ${pct}% · ${(rs[3] / 1048576).toFixed(0)} MB downloaded · ${secs}s`, "busy");
+            return;
+          }
           const st = engine.diskStats();
           if (!st) return;
           const mb = (st[2] / 1048576).toFixed(0);
-          const secs = Math.round((performance.now() - t0) / 1000);
+          if (rs && rs[1] > 0) {
+            setStatus(`Android running · instant-on (${(rs[3] / 1048576).toFixed(0)} MB state) · ${mb} MB of system image streamed on demand`, "live");
+            return;
+          }
           setStatus(`Android booting · ${secs}s · streamed ${mb} MB of system image (${st[0]} chunks, ${st[1]} cache hits)`, "busy");
         }, 1000);
       }

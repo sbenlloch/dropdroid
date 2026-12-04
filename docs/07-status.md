@@ -361,3 +361,45 @@ are in **[docs/10](10-android-in-browser.md)**.
   with `?smp=1`.
 - Boot time: compiling the mainline boot extensions (odrefresh) into the
   pre-booted image would remove the 80 s of verification per boot.
+
+
+---
+
+## ✅ Instant-on: the app is up about 10 s after pressing Boot (2026-12-04)
+
+**Two bugs blocked the cold boot.**
+
+The first was the ART JIT. Zygote segfaulted at the same address on every
+browser boot, just past its dual-mapped JIT code cache. Turning the JIT off
+(`dalvik.vm.usejit=false`) fixed it, and the app now runs AOT-compiled.
+
+The second was that dex2oat never ran. installd invoked `dex2oat32`, which
+does not exist in this arm64-only image, so the system jars and the app ran
+interpreted. Setting `dalvik.vm.dex2oat64.enabled=true` fixed it.
+
+With both fixed, the browser cold boot reaches a sample app in about 30 min.
+
+**Instant-on** replaces that boot (details in docs/10). We compile our own
+engine fork natively, boot the image with the browser's exact machine, and
+save the VM once the app is up. The page restores that state from static
+gzip chunks: 1.18 GB of state is a 284 MB download, decoded in under 20 s on
+localhost.
+
+**Measured in Chrome** (`?exp=instant3`):
+
+- a sample app's home screen was on the canvas **9.1 s** after pressing Boot.
+- The shell answered `ALIVE`.
+- Logcat flowed, and the disk was read lazily on demand.
+
+**Touch** works end to end: page → wasmfb → virtio-tablet → `/dev/input` →
+InputDispatcher, landing at the right coordinates. It needed the guest to
+create the `/dev/input` nodes itself, because redroid's container-oriented
+init deletes them.
+
+**Open:**
+
+- UI responsiveness is about 20× slower than native. A tap that loads new
+  code also streams more disk.
+- The snapshot is tied to one display geometry (Pixel 9 class); other
+  profiles cold-boot.
+- Runtime APK install from the page is not done yet.
