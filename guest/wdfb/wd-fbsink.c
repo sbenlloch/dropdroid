@@ -116,6 +116,51 @@ static void blit(const uint8_t *src, const struct gralloc_handle *h)
     }
 }
 
+/*
+ * Fast path (display geometry == fb0): ship raw RGBA rows, and only the rows
+ * that changed since the previous frame.
+ *  - no per-pixel swizzle in the guest: under emulation that loop cost more than
+ *    the rest of the frame path; the page converts RGBA on the GPU instead
+ *    (disk.json "fb": "rgba" tells it the bytes are RGBA, not XRGB);
+ *  - pwrite() instead of stores into the mmap: drm's fbdev emulation then gets
+ *    an exact damage range (no write-protect fault per 4 KiB page), and both the
+ *    kernel's shadow->BO blit and virtio-gpu's transfer cover only those rows,
+ *    so a button ripple moves a few KB through the pipeline instead of 4.6 MB.
+ */
+static uint8_t *prev;          /* last frame shipped, same layout as fb0 rows */
+static int prev_valid;
+
+static int blit_rows_raw(const uint8_t *src, uint32_t W, uint32_t H)
+{
+    size_t row = (size_t)W * 4;
+    if (fb.var.bits_per_pixel != 32 || fb.var.xres != W || fb.var.yres < H || fb.fix.line_length != row)
+        return -1;
+    if (!prev && !(prev = malloc(row * H))) return -1;
+    uint32_t y = 0, dirty = 0;
+    while (y < H) {
+        if (prev_valid && !memcmp(prev + y * row, src + y * row, row)) { y++; continue; }
+        uint32_t y0 = y;
+        /* extend the run; tolerate short clean gaps (fewer syscalls) */
+        uint32_t clean = 0;
+        while (y < H && clean < 8) {
+            if (prev_valid && !memcmp(prev + y * row, src + y * row, row)) clean++;
+            else clean = 0;
+            y++;
+        }
+        uint32_t y1 = y - clean;
+        memcpy(prev + y0 * row, src + y0 * row, (y1 - y0) * row);
+        size_t len = (y1 - y0) * row, done = 0;
+        while (done < len) {
+            ssize_t n = pwrite(fb.fd, prev + y0 * row + done, len - done, (off_t)y0 * row + done);
+            if (n <= 0) { klog("fb pwrite: %s", strerror(errno)); prev_valid = 0; return -1; }
+            done += n;
+        }
+        dirty += y1 - y0;
+    }
+    prev_valid = 1;
+    return (int)dirty;
+}
+
 static void send_fence(int s)
 {
     static int nullfd = -1;
@@ -211,7 +256,9 @@ int main(void)
                     if (frames == 0)
                         klog("first frame: size=%u off=%u mmap=%s", hsize, hoff, p == MAP_FAILED ? strerror(errno) : "ok");
                     if (p != MAP_FAILED) {
-                        blit((uint8_t *)p + hoff, &g);
+                        int d = blit_rows_raw((uint8_t *)p + hoff, g.width, g.height);
+                        if (d < 0) blit((uint8_t *)p + hoff, &g);
+                        if (frames < 3) klog("frame %lu: %s, %d dirty rows", frames, d < 0 ? "swizzle" : "raw", d);
                         munmap(p, hsize);
                     }
                 } else if (frames == 0) {

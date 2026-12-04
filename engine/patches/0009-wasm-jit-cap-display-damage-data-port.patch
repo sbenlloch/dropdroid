@@ -1,0 +1,261 @@
+From: WebDroid
+Subject: [PATCH] wasm32 JIT: fix the compiled-TB cap; wasmfb damage + 60 Hz; 1 MB wdpipe input
+
+- tcg/wasm32: evicted TB instances were only un-counted when V8 ran their
+  FinalizationRegistry callbacks, which it does lazily or never. After the
+  first ~15k compiled TBs the cap stayed full and *every* TB ran in the
+  interpreter for the rest of the session (measured: compiled runs stopped
+  growing; 30M+ "cap hit" interpreted runs per minute). Evictions are now
+  counted at once. Threshold and cap are runtime tunables
+  (wasm32_set_tuning), and wasm32_get_stats exposes profiling counters
+  (interpreted/compiled runs, compiled TBs, evictions, ms compiling).
+- ui/wasmfb: a ring of the last 64 update rectangles lets the page upload
+  only what changed; refresh at 16 ms (input drain + frame) instead of 30.
+- chardev/wdpipe: 1 MB page->guest ring (file transfers into the guest).
+
+--- a/ui/wasmfb.c
++++ b/ui/wasmfb.c
+@@ -33,9 +33,17 @@
+     uint32_t stride;      /* bytes per row                                  */
+     uint32_t format;      /* pixman_format_code_t                           */
+     uint32_t bpp;         /* bits per pixel                                 */
++    /* Damage: rect[g % WASMFB_RECTS] = what update number g changed (x, y,
++     * w, h, g). The page unions the rects between the generation it last drew
++     * and the current one and uploads only that; a full redraw when it fell
++     * more than the ring behind or a rect was overwritten (its g mismatches). */
++    uint32_t rect_count;  /* = WASMFB_RECTS                                 */
++    uint32_t _pad[7];
++    uint32_t rect[64][5];
+ } WasmfbInfo;
++#define WASMFB_RECTS 64
+ 
+-static WasmfbInfo wasmfb_info;
++static WasmfbInfo wasmfb_info = { .rect_count = WASMFB_RECTS };
+ static DisplaySurface *wasmfb_surface;
+ 
+ /* Called once from JS (main thread) to locate the shared info block. */
+@@ -115,6 +123,8 @@
+         wasmfb_info.format = surface_format(s);
+         wasmfb_info.bpp    = surface_bits_per_pixel(s);
+         wasmfb_info.magic  = 0x57465231u;
++        /* a new surface: make the page redraw all of it */
++        wasmfb_info.rect[(wasmfb_info.generation + 1) % WASMFB_RECTS][4] = ~0u;
+     } else {
+         wasmfb_info.width = 0;
+         wasmfb_info.height = 0;
+@@ -136,7 +146,10 @@
+     if (wasmfb_surface) {
+         wasmfb_info.data = (uint32_t)(uintptr_t)surface_data(wasmfb_surface);
+     }
+-    __atomic_add_fetch(&wasmfb_info.generation, 1, __ATOMIC_SEQ_CST);
++    uint32_t g = wasmfb_info.generation + 1;   /* only this thread bumps it */
++    uint32_t *r = wasmfb_info.rect[g % WASMFB_RECTS];
++    r[0] = x; r[1] = y; r[2] = w; r[3] = h; r[4] = g;
++    __atomic_store_n(&wasmfb_info.generation, g, __ATOMIC_RELEASE);
+ }
+ 
+ static void wasmfb_refresh(DisplayChangeListener *dcl)
+@@ -165,6 +178,9 @@
+      * not exist yet, register binds to active_console and tracks its surface. */
+     wasmfb_dcl.con = qemu_console_lookup_by_index(0);
+     register_displaychangelistener(&wasmfb_dcl);
++    /* ~60 Hz instead of the 30 ms default: input reaches the guest and frames
++     * reach the page up to 14 ms sooner (both are serviced from refresh). */
++    update_displaychangelistener(&wasmfb_dcl, 16);
+ }
+ 
+ #else /* !__EMSCRIPTEN__ : keep the translation unit non-empty for native */
+--- a/chardev/char-wdpipe.c
++++ b/chardev/char-wdpipe.c
+@@ -8,7 +8,7 @@
+  * so each channel is just a pair of byte rings in static memory:
+  *
+  *   out ring: QEMU (producer) -> page (consumer, polls)      guest output
+- *   in  ring: page (producer) -> QEMU (consumer, 20 ms timer) keystrokes
++ *   in  ring: page (producer) -> QEMU (consumer, 20 ms timer) keystrokes, APKs
+  *
+  * Usage: -chardev wdpipe,id=wdpipe0 -device virtconsole,chardev=wdpipe0
+  * The channel number is the trailing digit of the id (0..WDPIPE_CHANNELS-1).
+@@ -32,7 +32,7 @@
+ 
+ #define WDPIPE_CHANNELS 4
+ #define WDPIPE_OUT_SIZE (256 * 1024)   /* power of two */
+-#define WDPIPE_IN_SIZE  (16 * 1024)    /* power of two */
++#define WDPIPE_IN_SIZE  (1024 * 1024)  /* power of two; page -> guest file transfers */
+ 
+ /* Layout read by the page (web/src/engine/pipes.ts). All counters are free
+  * running u32 byte counts; index = counter & (size - 1). */
+--- a/tcg/wasm32.c
++++ b/tcg/wasm32.c
+@@ -38,7 +38,9 @@
+     return 0; //nop
+ }
+ 
++double *wasm32_get_stats(void);
+ EM_JS(int, instantiate_wasm, (), {
++        const t_inst0 = performance.now();
+         const memory_v = new DataView(HEAP8.buffer);
+ 
+         const tb_ptr = memory_v.getUint32(Module.__wasm32_tb.tb_ptr_ptr, true); /* pointer: unsigned (heap > 2GB) */
+@@ -71,10 +73,10 @@
+                     "helper": helper,
+                         });
+ 
+-        Module.__wasm32_tb.inst_gc_registry.register(inst, "instance");
++        /* (no FinalizationRegistry accounting: see remove_instance_running_local) */
+ 
+         const fidx = addFunction(inst.exports.start, 'ii');
+-
++        HEAPF64[(_wasm32_get_stats() >>> 3) + 5] += performance.now() - t_inst0; /* stat 5: ms compiling */
+         return fidx;
+ });
+ 
+@@ -104,8 +106,19 @@
+     int fidx;
+ };
+ 
++#ifndef MAX_INSTANCE_ALIVE
+ #define MAX_INSTANCE_ALIVE 15000
+-#define INSTANCE_RUNNING_LEN MAX_INSTANCE_ALIVE
++#endif
++/* Hard upper bound of the per-thread ring; the live cap below is tunable. */
++#define INSTANCE_RUNNING_LEN 65536
++/* Tunables (page: _wasm32_set_tuning): runs before a TB is compiled, live cap. */
++int wasm32_instantiate_num = INSTANTIATE_NUM;
++int wasm32_max_alive = MAX_INSTANCE_ALIVE;
++EMSCRIPTEN_KEEPALIVE void wasm32_set_tuning(int threshold, int max_alive)
++{
++    if (threshold > 0) wasm32_instantiate_num = threshold;
++    if (max_alive > 0) wasm32_max_alive = MIN(max_alive, INSTANCE_RUNNING_LEN - 1);
++}
+ __thread struct instance_info instance_running[INSTANCE_RUNNING_LEN];
+ __thread int instance_running_begin = 0;
+ __thread int instance_running_end = 0;
+@@ -116,7 +129,7 @@
+ 
+ static bool can_add_instance()
+ {
+-    return qatomic_read(&instance_alive_global) < MAX_INSTANCE_ALIVE;
++    return qatomic_read(&instance_alive_global) < wasm32_max_alive;
+ }
+ 
+ static void inc_instance_local()
+@@ -144,12 +157,21 @@
+     }
+ }
+ 
++/*
++ * Evict the older half of this thread's compiled TBs. The instances are
++ * counted as gone at once: once removeFunction() drops the table entry nothing
++ * references them and V8 reclaims them. (Upstream waited for FinalizationRegistry
++ * callbacks, which V8 runs lazily or not at all: after the first ~15k compiled
++ * TBs the cap stayed full and every TB ran in the interpreter for good.)
++ */
+ static void remove_instance_running_local()
+ {
+-    if (instance_pending_gc_local() > 0) {
++    int to_remove = instance_running_local / 2;
++    if (to_remove == 0) {
+         return;
+     }
+-    int to_remove = instance_running_local / 2;
++    qatomic_sub(&instance_alive_global, to_remove);
++    instance_alive_local -= to_remove;
+     for (int i = 0; i < to_remove; i++) {
+         instance_running[instance_running_begin].tb = NULL;
+         to_remove_instance[to_remove_instance_idx++] = instance_running[instance_running_begin].fidx;
+@@ -185,16 +207,38 @@
+     if (elm->tb != tb_ptr) {
+         *(uint32_t*)tb_export_ptr = 0;
+         int tb_counter_ptr = (uint32_t)tb_ptr + counter_vec_off;
+-        *(uint32_t*)tb_counter_ptr = INSTANTIATE_NUM; // will be instanciated immediately
++        *(uint32_t*)tb_counter_ptr = wasm32_instantiate_num; // will be instanciated immediately
+         return 0;
+     }
+     return elm->fidx;
+ }
+ 
++/*
++ * Profiling counters (read by the page: _wasm32_get_stats). Per-thread, folded
++ * into the shared totals every MAX_EXEC_NUM blocks so the hot path never
++ * touches a shared cache line.
++ *   0 TB runs interpreted   1 TB runs compiled   2 modules instantiated
++ *   3 eviction rounds        4 interpreted because the instance cap was hit
++ */
++#define WSTAT_N 8
++static double wasm32_stats[WSTAT_N];
++__thread uint32_t wstat_local[WSTAT_N];
++EMSCRIPTEN_KEEPALIVE double *wasm32_get_stats(void) { return wasm32_stats; }
++static void wstat_flush(void)
++{
++    for (int i = 0; i < WSTAT_N; i++) {
++        if (wstat_local[i]) {
++            wasm32_stats[i] += wstat_local[i]; /* racy add of doubles: good enough for profiling */
++            wstat_local[i] = 0;
++        }
++    }
++}
++
+ #define MAX_EXEC_NUM 50000
+ __thread int exec_cnt = MAX_EXEC_NUM;
+ static inline void trysleep()
+ {
++    if (exec_cnt == 1) wstat_flush();
+     if (--exec_cnt == 0) {
+         if (!can_add_instance()) {
+             emscripten_sleep(0); // return to the browser main loop
+@@ -1227,8 +1271,9 @@
+                 tb_ptr = *(uint32_t **)ptr;
+                 ctx.tb_ptr = tb_ptr;
+                 int tb_counter_ptr = (uint32_t)tb_ptr + counter_vec_off;
+-                if ((*(int32_t*)tb_counter_ptr >= 0) && (*(int32_t*)tb_counter_ptr < INSTANTIATE_NUM)) {
++                if ((*(int32_t*)tb_counter_ptr >= 0) && (*(int32_t*)tb_counter_ptr < wasm32_instantiate_num)) {
+                     *(int32_t*)tb_counter_ptr += 1;
++                    wstat_local[0]++;
+                 } else {
+                     // enter to wasm TB
+                     return 0;
+@@ -1248,8 +1293,9 @@
+ 
+             ctx.tb_ptr = tb_ptr;
+             int tb_counter_ptr = (uint32_t)tb_ptr + counter_vec_off;
+-            if ((*(int32_t*)tb_counter_ptr >= 0) && (*(int32_t*)tb_counter_ptr < INSTANTIATE_NUM)) {
++            if ((*(int32_t*)tb_counter_ptr >= 0) && (*(int32_t*)tb_counter_ptr < wasm32_instantiate_num)) {
+                 *(int32_t*)tb_counter_ptr += 1;
++                wstat_local[0]++;
+             } else {
+                 // enter to wasm TB
+                 return 0;
+@@ -1331,15 +1377,20 @@
+         uint32_t res;
+         int fidx = get_instance_running_local(ctx.tb_ptr);
+         if (fidx > 0) {
++            wstat_local[1]++;
+             res = ((wasm_func_ptr)(fidx))(&ctx);
+-        } else if (*(int32_t*)tb_counter_ptr < INSTANTIATE_NUM) {
++        } else if (*(int32_t*)tb_counter_ptr < wasm32_instantiate_num) {
++            wstat_local[0]++;
+             *(int32_t*)tb_counter_ptr += 1;
+             res = tcg_qemu_tb_exec_tci(env);
+         } else if (!can_add_instance()) {
++            wstat_local[3]++;
++            wstat_local[4]++;
+             remove_instance_running_local();
+             check_instance_garbage_collected();
+             res = tcg_qemu_tb_exec_tci(env);
+         } else {
++            wstat_local[2]++;
+             int fidx = instantiate_wasm();
+             add_instance_running_local(fidx, ctx.tb_ptr);
+             res = ((wasm_func_ptr)(fidx))(&ctx);
+--- a/tcg/wasm32.h
++++ b/tcg/wasm32.h
+@@ -37,6 +37,8 @@
+ 
+ void init_wasm32();
+ 
++#ifndef INSTANTIATE_NUM
+ #define INSTANTIATE_NUM 1500
++#endif
+ 
+ #endif

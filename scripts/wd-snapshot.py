@@ -55,6 +55,8 @@ def qemu_args(qemu, kernel, disk, serial, qmp, w, h, dpi):
         "-device", "virtio-serial-pci",
         "-chardev", "null,id=wdpipe0", "-device", "virtconsole,chardev=wdpipe0,name=webdroid.logcat",
         "-chardev", "null,id=wdpipe1", "-device", "virtconsole,chardev=wdpipe1,name=webdroid.shell",
+        # raw port (no tty/hvc in the guest): page -> guest file transfers (APKs)
+        "-chardev", "null,id=wdpipe2", "-device", "virtserialport,chardev=wdpipe2,name=webdroid.data",
         "-display", "none",
         "-serial", f"file:{serial}",
         "-qmp", f"unix:{qmp},server=on,wait=off",

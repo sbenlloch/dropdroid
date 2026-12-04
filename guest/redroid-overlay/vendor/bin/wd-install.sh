@@ -20,6 +20,14 @@ shot 1
 # Under emulation everything is "slow": never cover the app with ANR /
 # "isn't responding" dialogs (stored in /data, so the preboot sets it once).
 [ "$(settings get global hide_error_dialogs)" = 1 ] || settings put global hide_error_dialogs 1
+# Responsiveness: every animation frame is a full software render (SwiftShader)
+# ~20x slower than on a phone, so a 300 ms transition becomes seconds of lag.
+# Jump straight to the final frame, like a phone with "Remove animations" on.
+for k in window_animation_scale transition_animation_scale animator_duration_scale; do
+  [ "$(settings get global $k)" = 0.0 ] || settings put global $k 0
+done
+# The page rotates the device with user_rotation (never the accelerometer).
+settings put system accelerometer_rotation 0
 log "display pipeline: $(ps -A -o PID,NAME | grep -E 'fbsink|composer' | tr '\n' ';')"
 for apk in "$DIR"/*.apk; do
   [ -f "$apk" ] || continue

@@ -44,10 +44,15 @@ docker exec "$NAME" sh -c "cd /obj && cp qemu-system-aarch64 out/out.js && cp qe
 docker exec "$NAME" sh -c "chmod -R a+rw /obj/out"
 python3 "$ROOT/scripts/fix-ffi-2gb.py" "$OUT/out.js"
 python3 "$ROOT/scripts/patch-worker-crash.py" "$OUT/qemu-system-aarch64.worker.js"
+# Release wasm: drop the ~46 MB of DWARF (kept in $OUT/*.wasm for debugging) and
+# run binaryen -O3, which the link step skips while DWARF is present.
+docker exec "$NAME" sh -c "cd /obj/out && F='--enable-threads --enable-bulk-memory --enable-mutable-globals --enable-nontrapping-float-to-int --enable-sign-ext' && \
+  /emsdk/upstream/bin/wasm-opt qemu-system-aarch64.wasm \$F --strip-debug --strip-dwarf -O3 -o release.wasm && chmod a+rw release.wasm"
 # deploy into the frontend (gitignored; old engine kept in .build/engine-prev)
 if [ "${DEPLOY:-1}" = "1" ]; then
   rm -rf "$ROOT/.build/engine-prev"; mkdir -p "$ROOT/.build/engine-prev"
   cp "$ROOT"/web/public/engine/{out.js,qemu-system-aarch64.wasm,qemu-system-aarch64.worker.js} "$ROOT/.build/engine-prev/" 2>/dev/null || true
-  cp "$OUT"/{out.js,qemu-system-aarch64.wasm,qemu-system-aarch64.worker.js} "$ROOT/web/public/engine/"
+  cp "$OUT"/{out.js,qemu-system-aarch64.worker.js} "$ROOT/web/public/engine/"
+  cp "$OUT/release.wasm" "$ROOT/web/public/engine/qemu-system-aarch64.wasm"
 fi
 ls -lh "$OUT"

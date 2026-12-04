@@ -83,8 +83,10 @@ class Handler(SimpleHTTPRequestHandler):
                 return None
         gz = path + ".gz"
         encoding = None
-        if not os.path.exists(path) and os.path.exists(gz) and \
-                "gzip" in self.headers.get("Accept-Encoding", ""):
+        # pre-compressed sibling: used when it's the only copy (disk chunks) or
+        # at least as new as the original (engine .wasm/.js gzipped at build time)
+        if os.path.exists(gz) and "gzip" in self.headers.get("Accept-Encoding", "") and \
+                (not os.path.exists(path) or os.path.getmtime(gz) >= os.path.getmtime(path)):
             path, encoding = gz, "gzip"
         try:
             f = open(path, "rb")
@@ -92,7 +94,18 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return None
         fs = os.fstat(f.fileno())
+        # validators: "no-cache" files are revalidated, not re-downloaded
+        etag = '"%x-%x%s"' % (int(fs.st_mtime_ns // 1000), fs.st_size, "-gz" if encoding else "")
+        if self.headers.get("If-None-Match") == etag:
+            f.close()
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Vary", "Accept-Encoding")
+            self.end_headers()
+            return None
         self.send_response(200)
+        self.send_header("ETag", etag)
+        self.send_header("Vary", "Accept-Encoding")
         ctype = mimetypes.guess_type(path[:-3] if encoding else path)[0]
         self.send_header("Content-Type", ctype or "application/octet-stream")
         if encoding:

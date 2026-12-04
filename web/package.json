@@ -6,7 +6,7 @@
   "description": "Static in-browser ARM Android APK runner (frontend)",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && python3 ../scripts/precompress.py dist",
     "preview": "vite preview"
   },
   "devDependencies": {

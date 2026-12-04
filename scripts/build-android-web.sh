@@ -4,6 +4,8 @@
 #   disk-<id>/Image    our binder/netfilter guest kernel (guest/virt-kernel.Dockerfile)
 #   disk-<id>/manifest.bin + c/<i>.bin.gz -> redroid ext4 as lazy static chunks
 #   disk-<id>/state/manifest.bin + c/...  -> saved running VM ("instant-on", SNAPSHOT=1)
+#   "fb": "rgba"       wd-fbsink ships raw RGBA rows (the page swizzles on the GPU)
+#   "data": true       the saved VM has the raw virtio-serial port webdroid.data (fast uploads)
 # Builds are immutable and versioned, so chunks can be cached forever (two kept).
 # Served by scripts/wd-serve.py at /android/... and read by QEMU's wdchunk driver.
 #
@@ -71,9 +73,9 @@ docker run --rm -v "$AND":/and -v "$WEB":/web -v "$ROOT/guest/redroid-overlay":/
   chown -R $(id -u):$(id -g) /web"
 cp "$KIMG" "$WEB/$D/Image"
 if [ -f "$WEB/$D/state/manifest.bin" ]; then
-  echo "{\"id\": \"$ID\", \"state\": {\"w\": $SNAP_W, \"h\": $SNAP_H, \"dpi\": $SNAP_DPI}}" > "$WEB/disk.json"
+  echo "{\"id\": \"$ID\", \"fb\": \"rgba\", \"data\": true, \"state\": {\"w\": $SNAP_W, \"h\": $SNAP_H, \"dpi\": $SNAP_DPI}}" > "$WEB/disk.json"
 else
-  echo "{\"id\": \"$ID\"}" > "$WEB/disk.json"   # switch the site to the new build
+  echo "{\"id\": \"$ID\", \"fb\": \"rgba\"}" > "$WEB/disk.json"   # switch the site to the new build
 fi
 # keep only the newest two builds
 ls -1d "$WEB"/disk-* | sort | head -n -2 | xargs -r rm -rf
