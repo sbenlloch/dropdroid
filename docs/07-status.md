@@ -403,3 +403,66 @@ init deletes them.
 - The snapshot is tied to one display geometry (Pixel 9 class); other
   profiles cold-boot.
 - Runtime APK install from the page is not done yet.
+
+## ✅ Engine correctness: browser-only crashes traced to the wasm backend (2026-12-04)
+
+**Symptom.** Some crashes happened only in the browser, never natively:
+
+- With the ART JIT on, zygote crashed at the same address on every boot.
+- After the first tap, a sample app died in `RenderThread`. The backtrace was
+  inside SwiftShader's LLVM (`MachineLICM::UpdateRegPressure`), which is
+  precompiled code, not JIT output.
+
+**Method.** Two guest tools (`guest/wdtest/`, shipped in `vendor/bin`) turn
+"it crashes sometimes" into a precise diff.
+
+**`wd-isa-test`** runs 2000 seeded random A64 blocks: integer, bitfield,
+branches, exclusives, NEON and FP. For each block it compares:
+
+- the first run, when the engine interprets the fresh TB;
+- a run after 1600 iterations, by which point the TB is compiled to wasm;
+- the same block run under native QEMU.
+
+**`wd-jit-test`** covers two things:
+
+- self-modifying code: RWX, a dual memfd mapping, rewrite churn, and a
+  cross-thread publish through a recycled code cache;
+- a store-buffering litmus test (`str; dmb ish; ldr` on two threads, where
+  r1 = r2 = 0 is forbidden).
+
+To run them, use the adb shell panel in the page. Natively, use
+`scripts/wd-restore-test.py … --shell "/vendor/bin/wd-isa-test"`.
+
+| | before | after |
+|---|---|---|
+| interpreted vs compiled mismatches | 21 / 2000 blocks | **0** |
+| groups of 100 blocks differing from native | 7 / 20 | **0** (bit-identical) |
+| forbidden store-buffering outcomes | 97 / 100 000 | **0** |
+| a sample app, 6× tap + back | dead at the 1st | **alive** |
+
+**Bugs fixed** (engine patch 0008):
+
+- Guest barriers (`dmb`, `ldar`/`stlr`) were compiled to `nop` in wasm TBs.
+  The interpreter fenced correctly, so the ordering broke only once code got
+  hot. They now emit `atomic.fence`.
+- `add2_i32` and `sub2_i32` did 64-bit arithmetic, so 32-bit
+  `ADDS`/`ADCS`/`CMN` lost the carry flag.
+- `mulu2_i32` and `muls2_i32` didn't truncate their inputs, and `muls2` did
+  an unsigned multiply.
+- `extract_i32` and `sextract_i32` used 32-based shift amounts on 64-bit
+  values. This broke NEON rounding shifts and bitfields.
+- `clz32`/`ctz32` tested for zero on 64 bits. `ctpop_i32` and `sub2` emitted
+  invalid wasm.
+- `tcg_gen_gvec_cmps` stepped 8 bytes in its 32-bit lane loop, so odd lanes
+  of `cmeq/cmgt… #imm` were never written. This is an upstream QEMU 8.2 bug.
+  Only hosts without vector support (wasm) reach that path.
+
+**Not an engine bug:** rewriting code *while another vCPU is executing it*
+can run stale code in every QEMU, including stock 9.1. QEMU invalidates the
+TB before the store lands, so a concurrent retranslation can read the old
+bytes. Real JITs don't do this.
+
+**Display:** SwiftShader has no native Android fence, so SurfaceFlinger
+waited at most 2 s per GPU composition. It then presented half-rasterised
+frames, which showed up as a "staircase" of rows. `scripts/patch-surfaceflinger.py`
+raises the limit to about 69 s, and `apply-overlay.sh` applies it.

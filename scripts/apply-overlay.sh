@@ -4,6 +4,7 @@
 #   - copies guest/redroid-overlay (mounted at /overlay) as root-owned files
 #   - merges vendor/wd-low-ram.prop into vendor/build.prop (replacing keys)
 #   - (re)stages /and/stage.apk as the boot-time app, if present
+#   - lengthens SurfaceFlinger's 2 s GPU-fence timeout (patch-surfaceflinger.py)
 set -e
 R="${1:-/and/rrfs}"
 cp -r --no-preserve=ownership,mode /overlay/. "$R/"
@@ -20,4 +21,5 @@ if [ -f "$P" ]; then
 fi
 rm -rf "$R/vendor/etc/webdroid/apk"; mkdir -p "$R/vendor/etc/webdroid/apk"
 if [ -f /and/stage.apk ]; then mv /and/stage.apk "$R/vendor/etc/webdroid/apk/app.apk"; echo "apk staged"; fi
+python3 "$(dirname "$0")/patch-surfaceflinger.py" "$R/system/bin/surfaceflinger"
 echo "overlay applied"
