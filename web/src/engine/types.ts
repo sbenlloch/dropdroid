@@ -1,5 +1,7 @@
 import type { DeviceProfile, Orientation } from "../devices/types";
 
+export type InstallStep = "upload" | "install" | "launch" | "done";
+
 export type LogFn = (line: string) => void;
 
 export interface InstallResult {
@@ -20,7 +22,7 @@ export interface GuestEngine {
   /** Optional: fired once the guest has painted its first real frame / is ready. */
   onReady?: () => void;
   boot(profile: DeviceProfile, canvas: HTMLCanvasElement, log: LogFn): Promise<void>;
-  installApk(file: File, log: LogFn): Promise<InstallResult>;
+  installApk(file: File, log: LogFn, onStep?: (step: InstallStep, pct?: number) => void, pkgHint?: string): Promise<InstallResult>;
   setOrientation(o: Orientation): void;
   dispose(): void;
 }

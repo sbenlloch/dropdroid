@@ -1,6 +1,7 @@
-import { WdPipe } from "./pipes";
+import { WdPipe, ShellChannel } from "./pipes";
+import { Presenter, type FrameStats, type PixelOrder } from "./present";
 import type { DeviceProfile, Orientation } from "../devices/types";
-import type { GuestEngine, InstallResult, LogFn } from "./types";
+import type { GuestEngine, InstallResult, InstallStep, LogFn } from "./types";
 
 /**
  * Real engine: qemu-system-aarch64 compiled to WebAssembly (fork of
@@ -30,6 +31,10 @@ interface AndroidBuild {
   id: string;
   /** "instant-on": a VM saved natively once the app was up, for this display geometry. */
   state?: { w: number; h: number; dpi: number };
+  /** Pixel order wd-fbsink writes into fb0 (newer builds ship raw RGBA rows). */
+  fb?: PixelOrder;
+  /** The VM has the raw virtio-serial port "webdroid.data" (fast page -> guest copies). */
+  data?: boolean;
 }
 
 async function androidBuild(): Promise<AndroidBuild | null> {
@@ -39,6 +44,12 @@ async function androidBuild(): Promise<AndroidBuild | null> {
   } catch {
     return null;
   }
+}
+
+/** Geometry of the saved running VM (instant-on), if the current build has one. */
+export async function androidInstantGeometry(): Promise<{ w: number; h: number; dpi: number } | null> {
+  if (new URLSearchParams(location.search).has("cold")) return null;
+  return (await androidBuild())?.state ?? null;
 }
 
 export async function androidAvailable(): Promise<boolean> {
@@ -77,8 +88,15 @@ const QK: Record<string, number> = {
   KeyY: 28, KeyZ: 49,
   ShiftLeft: 1, ShiftRight: 2, ControlLeft: 5, ControlRight: 6,
   AltLeft: 3, AltRight: 4, CapsLock: 61,
+  ArrowLeft: 99, ArrowUp: 100, ArrowDown: 101, ArrowRight: 102,
+  Home: 95, End: 98, PageUp: 96, PageDown: 97, Delete: 104,
 };
+/** Hardware buttons (QKeyCode -> virtio-keyboard -> Linux KEY_* -> Android). */
+export const KEY = { back: 144, home: 143, volUp: 137, volDown: 138, power: 129, menu: 7 };
 const RING_CAP = 512;
+/** Defaults for the engine's TB->wasm JIT (see tcg/wasm32.c wasm32_set_tuning). */
+const JIT_THRESHOLD = 800;
+const JIT_CAP = 30000;
 
 function loadClassicScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -97,8 +115,7 @@ export class QemuEngine implements GuestEngine {
 
   private module: any = null;
   private canvas: HTMLCanvasElement | null = null;
-  private ctx: CanvasRenderingContext2D | null = null;
-  private raf = 0;
+  private pixelOrder: PixelOrder = "bgrx";
   private readyFired = false;
   private cleanup: Array<() => void> = [];
 
@@ -107,7 +124,6 @@ export class QemuEngine implements GuestEngine {
 
   async boot(profile: DeviceProfile, canvas: HTMLCanvasElement, log: LogFn): Promise<void> {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d");
 
     const Module: any = ((window as any).Module = (window as any).Module || {});
     Module.locateFile = (p: string) => ENGINE_BASE + p;
@@ -146,6 +162,10 @@ export class QemuEngine implements GuestEngine {
     const mod = await import(/* @vite-ignore */ ENGINE_BASE + "out.js");
     this.onProgress?.("Starting ARM64 guest…");
     this.module = await mod.default(Module);
+    // JIT tuning: TB runs before compiling to wasm, and how many compiled TBs stay live
+    const tq = new URLSearchParams(location.search);
+    const jit = Number(tq.get("jit") || JIT_THRESHOLD), cap = Number(tq.get("cap") || JIT_CAP);
+    this.module._wasm32_set_tuning?.(jit, cap);
     log("[engine] running — presenting framebuffer + input");
     this.onProgress?.(this.guest === "android" ? "Booting Android 12 — first boot takes a few minutes…" : "Booting Linux kernel…");
 
@@ -164,6 +184,9 @@ export class QemuEngine implements GuestEngine {
     if (!res.ok) throw new Error(`Android kernel missing (${res.status}) at ${DISK}Image`);
     const kernel = new Uint8Array(await res.arrayBuffer());
     log(`[android] image build ${build.id}`);
+    this.pixelOrder = build.fb === "rgba" ? "rgba" : "bgrx";
+    this.geometry = g;
+    this.hasDataPort = !!build.data;
     // Instant-on: restore the saved VM (same QEMU, machine and devices, booted
     // natively until the app was on screen) instead of booting for minutes.
     // Only valid for the geometry it was saved with; ?cold=1 forces a boot.
@@ -210,6 +233,8 @@ export class QemuEngine implements GuestEngine {
         "-device", "virtio-serial-pci",
         "-chardev", "wdpipe,id=wdpipe0", "-device", "virtconsole,chardev=wdpipe0,name=webdroid.logcat",
         "-chardev", "wdpipe,id=wdpipe1", "-device", "virtconsole,chardev=wdpipe1,name=webdroid.shell",
+        // raw data port (builds with "data": the saved VM must have the same devices)
+        ...(build.data ? ["-chardev", "wdpipe,id=wdpipe2", "-device", "virtserialport,chardev=wdpipe2,name=webdroid.data"] : []),
       ]),
       "-display", "none",
       "-serial", "file:/dev/stdout",
@@ -226,6 +251,10 @@ export class QemuEngine implements GuestEngine {
     return p;
   }
 
+  private hasDataPort = false;
+  /** Android display geometry of this boot. */
+  geometry: { w: number; h: number; dpi: number } | null = null;
+
   /** True while the page restores a saved VM instead of booting. */
   restoring = false;
 
@@ -237,6 +266,14 @@ export class QemuEngine implements GuestEngine {
     return Array.from((M.HEAPF64 as Float64Array).subarray(p >> 3, (p >> 3) + 4));
   }
 
+  /** JIT counters: [interp runs, compiled runs, compiled TBs, evictions, cap-interp, ms compiling]. */
+  jitStats(): number[] | null {
+    const M = this.module;
+    if (!M || !M._wasm32_get_stats) return null;
+    const p = M._wasm32_get_stats() >>> 0;
+    return Array.from((M.HEAPF64 as Float64Array).subarray(p >> 3, (p >> 3) + 6));
+  }
+
   /** wdchunk progress counters: [chunks fetched, cache hits, bytes fetched, dirty bytes]. */
   diskStats(): number[] | null {
     const M = this.module;
@@ -245,136 +282,237 @@ export class QemuEngine implements GuestEngine {
     return Array.from((M.HEAPF64 as Float64Array).subarray(p >> 3, (p >> 3) + 4));
   }
 
-  private startFramebuffer(): void {
-    const M = this.module;
-    let infoPtr = 0;
-    let lastGen = -1;
-    let img: ImageData | null = null;
-    let iw = 0, ih = 0;
+  private presenter: Presenter | null = null;
+  private shell: ShellChannel | null = null;
+  /** Maps a pointer position to guest pixels (set by the page: rotation-aware). */
+  mapPointer: (clientX: number, clientY: number) => { x: number; y: number } | null = () => null;
+  /** Fired after each presented frame (stats for the page). */
+  onFrame?: (s: FrameStats) => void;
+  /** Latency probe: ms from the last pointer-down to the first frame after it. */
+  lastTapLatency = 0;
+  private tapAt = 0;
 
-    const draw = () => {
-      if (!this.canvas || !this.ctx) return;
-      if (!infoPtr) {
-        try { infoPtr = M._wasmfb_get_info ? M._wasmfb_get_info() : 0; } catch { infoPtr = 0; }
+  get frameStats(): FrameStats | null {
+    return this.presenter?.stats ?? null;
+  }
+
+  get renderer(): string {
+    return this.presenter?.backend ?? "-";
+  }
+
+  private startFramebuffer(): void {
+    const p = new Presenter(this.module, this.canvas!);
+    p.order = this.pixelOrder;
+    p.onFrame = () => {
+      if (this.tapAt) {
+        this.lastTapLatency = p.stats.lastFrameAt - this.tapAt;
+        this.tapAt = 0;
       }
-      if (infoPtr) {
-        const U32 = M.HEAPU32;
-        const base = (infoPtr >>> 0) >> 2;
-        const magic = U32[base + 0];
-        const gen = U32[base + 1];
-        const data = U32[base + 2];
-        const w = U32[base + 3];
-        const h = U32[base + 4];
-        const stride = U32[base + 5];
-        if (magic === 0x57465231 && w > 0 && h > 0 && data && gen !== lastGen) {
-          lastGen = gen;
-          if (w !== iw || h !== ih) {
-            this.canvas.width = w;
-            this.canvas.height = h;
-            img = this.ctx.createImageData(w, h);
-            iw = w; ih = h;
-          }
-          const u8 = M.HEAPU8;
-          const d = img!.data;
-          for (let y = 0; y < h; y++) {
-            let src = data + y * stride;
-            let dst = y * w * 4;
-            for (let x = 0; x < w; x++) {
-              d[dst] = u8[src + 2];
-              d[dst + 1] = u8[src + 1];
-              d[dst + 2] = u8[src];
-              d[dst + 3] = 255;
-              src += 4; dst += 4;
-            }
-          }
-          this.ctx.putImageData(img!, 0, 0);
-          if (!this.readyFired) {
-            this.readyFired = true;
-            this.onReady?.();
-          }
-        }
+      if (!this.readyFired) {
+        this.readyFired = true;
+        this.onReady?.();
       }
-      this.raf = requestAnimationFrame(draw);
+      this.onFrame?.(p.stats);
     };
-    this.raf = requestAnimationFrame(draw);
+    p.start();
+    this.presenter = p;
+  }
+
+  /** Raw input ring (ui/wasmfb.c): 1 = key(qcode, down), 2 = abs(x, y), 3 = button(0, down). */
+  private push(type: number, a: number, b: number, c = 0): boolean {
+    const M = this.module;
+    if (!M) return false;
+    if (!this.inputPtr) {
+      try { this.inputPtr = M._wasmfb_get_input ? M._wasmfb_get_input() >>> 0 : 0; } catch { this.inputPtr = 0; }
+      if (!this.inputPtr) return false;
+    }
+    const U32 = M.HEAPU32 as Uint32Array, I32 = M.HEAP32 as Int32Array;
+    const base = this.inputPtr >> 2;
+    const head = Atomics.load(U32, base + 0);
+    const tail = Atomics.load(U32, base + 1);
+    if (((head + 1) >>> 0) % RING_CAP === tail % RING_CAP) return false;
+    const ev = (this.inputPtr + 16 + (head % RING_CAP) * 16) >> 2;
+    I32[ev + 0] = type; I32[ev + 1] = a | 0; I32[ev + 2] = b | 0; I32[ev + 3] = c | 0;
+    Atomics.store(U32, base + 0, (head + 1) >>> 0);
+    return true;
+  }
+  private inputPtr = 0;
+
+  /** Press + release a key by QKeyCode (hardware buttons: back, home, volume…). */
+  tapKey(qcode: number): void {
+    this.push(1, qcode, 1);
+    setTimeout(() => this.push(1, qcode, 0), 60);
   }
 
   private startInput(): void {
-    const M = this.module;
     const canvas = this.canvas!;
-    let inputPtr = 0;
-    const getPtr = () => {
-      try { return M._wasmfb_get_input ? M._wasmfb_get_input() : 0; } catch { return 0; }
+    const target = canvas.parentElement ?? canvas; // the screen box (rotation-aware mapping)
+    target.tabIndex = 0;
+    let down = false;
+    let downAt = 0;
+    let pendingMove: { x: number; y: number } | null = null;
+    let moveRaf = 0;
+    // Only *touches* go to the guest. Hover motion is dropped: every event costs
+    // the guest an interrupt + an InputReader pass, at ~20x slower than a phone.
+    // Moves while pressed are coalesced to one per display frame.
+    const flushMove = () => {
+      moveRaf = 0;
+      if (pendingMove && down) this.push(2, pendingMove.x, pendingMove.y);
+      pendingMove = null;
     };
-    const push = (type: number, a: number, b: number, c = 0) => {
-      if (!inputPtr) inputPtr = getPtr();
-      if (!inputPtr) return;
-      const U32 = M.HEAPU32 as Uint32Array, I32 = M.HEAP32 as Int32Array;
-      const base = inputPtr >> 2;
-      const head = Atomics.load(U32, base + 0);
-      const tail = Atomics.load(U32, base + 1);
-      if (((head + 1) >>> 0) % RING_CAP === tail % RING_CAP) return;
-      const slot = head % RING_CAP;
-      const ev = (inputPtr + 16 + slot * 16) >> 2;
-      I32[ev + 0] = type; I32[ev + 1] = a | 0; I32[ev + 2] = b | 0; I32[ev + 3] = c | 0;
-      Atomics.store(U32, base + 0, (head + 1) >>> 0);
+    const pd = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      const p = this.mapPointer(e.clientX, e.clientY);
+      if (!p) return;
+      target.setPointerCapture(e.pointerId);
+      target.focus({ preventScroll: true });
+      down = true;
+      downAt = this.tapAt = performance.now();
+      this.push(2, p.x, p.y);
+      this.push(3, 0, 1);
+      e.preventDefault();
     };
-
-    const onKey = (down: boolean) => (e: KeyboardEvent) => {
+    const pm = (e: PointerEvent) => {
+      if (!down) return;
+      const p = this.mapPointer(e.clientX, e.clientY) ?? pendingMove;
+      if (!p) return;
+      pendingMove = p;
+      if (!moveRaf) moveRaf = requestAnimationFrame(flushMove);
+    };
+    const pu = (e: PointerEvent) => {
+      if (!down) return;
+      down = false;
+      if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = 0; }
+      const p = this.mapPointer(e.clientX, e.clientY) ?? pendingMove;
+      pendingMove = null;
+      // A press shorter than one QEMU refresh lands in the same batch as its
+      // release and Android drops it: keep every touch down >= 70 ms.
+      const release = () => {
+        if (down) return; // a new press started meanwhile
+        if (p) this.push(2, p.x, p.y);
+        this.push(3, 0, 0);
+      };
+      const held = performance.now() - downAt;
+      if (held < 70) setTimeout(release, 70 - held);
+      else release();
+    };
+    // Mouse wheel -> a short touch drag (Android has no wheel on a touchscreen).
+    // The finger rests before lifting so lists scroll by the drag, without a fling.
+    let wheelBusy = false;
+    const wh = (e: WheelEvent) => {
+      const p = this.mapPointer(e.clientX, e.clientY);
+      if (!p || down) return;
+      e.preventDefault();
+      if (wheelBusy) return;
+      wheelBusy = true;
+      const land = canvas.style.transform.includes("rotate");
+      const dist = Math.max(-260, Math.min(260, -e.deltaY * 1.2));
+      // in landscape the guest's "vertical" is the buffer's x axis
+      const steps = 6;
+      this.push(2, p.x, p.y);
+      this.push(3, 0, 1);
+      let i = 0;
+      const step = () => {
+        i++;
+        const d = (dist * i) / steps;
+        const x = land ? p.x - d : p.x, y = land ? p.y : p.y + d;
+        this.push(2, Math.max(0, Math.round(x)), Math.max(0, Math.round(y)));
+        if (i < steps) setTimeout(step, 24);
+        else setTimeout(() => { this.push(3, 0, 0); wheelBusy = false; }, 140);
+      };
+      setTimeout(step, 24);
+    };
+    const onKey = (isDown: boolean) => (e: KeyboardEvent) => {
       const q = QK[e.code];
-      if (q !== undefined) { push(1, q, down ? 1 : 0); e.preventDefault(); }
-    };
-    const toGuest = (e: MouseEvent) => {
-      const r = canvas.getBoundingClientRect();
-      const x = Math.max(0, Math.min(canvas.width - 1, Math.round((e.clientX - r.left) * canvas.width / r.width)));
-      const y = Math.max(0, Math.min(canvas.height - 1, Math.round((e.clientY - r.top) * canvas.height / r.height)));
-      return { x, y };
+      if (q !== undefined) { this.push(1, q, isDown ? 1 : 0); e.preventDefault(); }
     };
     const kd = onKey(true), ku = onKey(false);
-    const mm = (e: MouseEvent) => { const p = toGuest(e); push(2, p.x, p.y); };
-    const md = (e: MouseEvent) => { const p = toGuest(e); push(2, p.x, p.y); push(3, 0, 1); canvas.focus(); };
-    const mu = (e: MouseEvent) => { const p = toGuest(e); push(2, p.x, p.y); push(3, 0, 0); };
-
-    canvas.tabIndex = 0;
-    canvas.addEventListener("keydown", kd);
-    canvas.addEventListener("keyup", ku);
-    canvas.addEventListener("mousemove", mm);
-    canvas.addEventListener("mousedown", md);
-    canvas.addEventListener("mouseup", mu);
-    canvas.addEventListener("click", () => canvas.focus());
-    canvas.focus();
-
+    target.addEventListener("pointerdown", pd);
+    target.addEventListener("pointermove", pm);
+    target.addEventListener("pointerup", pu);
+    target.addEventListener("pointercancel", pu);
+    target.addEventListener("wheel", wh, { passive: false });
+    target.addEventListener("keydown", kd);
+    target.addEventListener("keyup", ku);
     this.cleanup.push(() => {
-      canvas.removeEventListener("keydown", kd);
-      canvas.removeEventListener("keyup", ku);
-      canvas.removeEventListener("mousemove", mm);
-      canvas.removeEventListener("mousedown", md);
-      canvas.removeEventListener("mouseup", mu);
+      target.removeEventListener("pointerdown", pd);
+      target.removeEventListener("pointermove", pm);
+      target.removeEventListener("pointerup", pu);
+      target.removeEventListener("pointercancel", pu);
+      target.removeEventListener("wheel", wh);
+      target.removeEventListener("keydown", kd);
+      target.removeEventListener("keyup", ku);
     });
   }
 
-  async installApk(file: File, log: LogFn): Promise<InstallResult> {
-    // APK install needs a booted Android guest + a control channel (Phase 3).
-    // The current guest is a minimal Linux (engine bring-up). Keep the APK bytes
-    // so the install path can consume them once the Android guest lands.
-    log(`[apk] received ${file.name} (${(file.size / 1048576).toFixed(1)} MB)`);
-    log("[apk] current guest is Linux (engine bring-up); Android guest + pm install is Phase 3.");
-    return { ok: false, detail: "needs Android guest (Phase 3) — see docs/05-apk-install.md" };
+  /** Root shell (/dev/hvc1) shared by the page's terminal and its automation. */
+  attachShell(onData: (text: string) => void): ShellChannel | null {
+    if (!this.module) return null;
+    const ch = new ShellChannel(onData);
+    const p = new WdPipe(this.module, 1, ch.feed);
+    ch.pipe = p;
+    if (this.hasDataPort) ch.dataPipe = new WdPipe(this.module, 2, () => {});
+    p.start(30);
+    this.shell = ch;
+    return ch;
   }
 
-  setOrientation(_o: Orientation): void {
-    // Linux fbcon has a fixed orientation; the device frame rotates visually.
-    // Real guest rotation (Android `wm set-rotation`) lands with the Android guest.
+  async installApk(file: File, log: LogFn, onStep?: (step: InstallStep, pct?: number) => void, pkgHint?: string): Promise<InstallResult> {
+    if (this.guest !== "android" || !this.shell) {
+      return { ok: false, detail: "boot the Android guest first" };
+    }
+    const sh = this.shell;
+    const dst = "/data/local/tmp/wd-drop.apk";
+    log(`[apk] sending ${file.name} (${(file.size / 1048576).toFixed(1)} MB) to the guest…`);
+    onStep?.("upload", 0);
+    const before = new Set((await sh.exec("cmd package list packages -3")).out.split(/\s+/).filter(Boolean));
+    const t0 = performance.now();
+    const up = await sh.upload(file, dst, (n) => onStep?.("upload", (100 * n) / file.size));
+    if (!up.ok) return { ok: false, detail: `transfer failed (${up.detail})` };
+    const secs = (performance.now() - t0) / 1000;
+    log(`[apk] transferred in ${secs.toFixed(1)} s (${(file.size / 1048576 / secs).toFixed(1)} MB/s)`);
+    onStep?.("install");
+    log("[apk] pm install -r -g (Android verifies and compiles the app — can take minutes under emulation)…");
+    const inst = await sh.exec(`pm install -r -g ${dst}; rm -f ${dst}`, 30 * 60_000);
+    const msg = inst.out.trim().split("\n").pop() ?? "";
+    log(`[apk] pm install: ${msg}`);
+    if (!/Success/.test(inst.out)) return { ok: false, detail: msg || "pm install failed" };
+    const after = (await sh.exec("cmd package list packages -3")).out.split(/\s+/).filter(Boolean);
+    const added = after.find((p) => !before.has(p));
+    const pkg = (added ?? (pkgHint ? `package:${pkgHint}` : "")).replace(/^package:/, "");
+    if (!pkg) return { ok: true, detail: "installed" };
+    onStep?.("launch");
+    const act = (await sh.exec(`cmd package resolve-activity --brief -c android.intent.category.LAUNCHER ${pkg} | tail -1`)).out.trim();
+    if (act.includes("/")) {
+      log(`[apk] launching ${act}`);
+      await sh.exec(`am start -n ${act} >/dev/null`);
+    }
+    onStep?.("done");
+    return { ok: true, detail: pkg };
+  }
+
+  /** Android rotation (the display stays portrait; Android rotates its UI). */
+  setOrientation(o: Orientation): void {
+    if (this.guest !== "android" || !this.shell) return;
+    void this.shell.exec(`settings put system accelerometer_rotation 0; settings put system user_rotation ${o === "landscape" ? 1 : 0}`);
+  }
+
+  /** Run a command in the guest's root shell (output shown in the shell pane). */
+  run(cmd: string, timeoutMs?: number): Promise<{ rc: number; out: string }> {
+    if (!this.shell) return Promise.resolve({ rc: -1, out: "shell not attached" });
+    return this.shell.exec(cmd, timeoutMs);
+  }
+
+  screenshot(): Promise<Blob | null> {
+    return this.presenter ? this.presenter.screenshot() : Promise.resolve(null);
   }
 
   dispose(): void {
-    if (this.raf) cancelAnimationFrame(this.raf);
-    this.raf = 0;
+    this.presenter?.stop();
     this.cleanup.forEach((f) => f());
     this.cleanup = [];
     // The emscripten runtime has no clean teardown mid-run; a reload resets it.
     this.module = null;
     this.canvas = null;
-    this.ctx = null;
   }
 }
