@@ -53,7 +53,7 @@ docker run --rm -v "$AND":/and -v "$WEB":/web -v "$ROOT/guest/redroid-overlay":/
       -device virtio-gpu-pci,xres=$SNAP_W,yres=$SNAP_H -display none -nic none -no-reboot \
       -device virtio-keyboard-pci -device virtio-tablet-pci \
       -serial file:/web/preboot.log \
-      -append 'console=ttyAMA0 root=/dev/vda rw init=/init printk.devkmsg=on -- androidboot.hardware=redroid androidboot.redroid_width=$SNAP_W androidboot.redroid_height=$SNAP_H androidboot.redroid_dpi=$SNAP_DPI androidboot.use_redroid_stream=1 androidboot.use_memfd=1 androidboot.selinux=permissive androidboot.redroid_gpu_mode=guest androidboot.webdroid_debug=1 androidboot.webdroid_preboot=1' || true
+      -append 'console=ttyAMA0 root=/dev/vda rw init=/init printk.devkmsg=on vt.global_cursor_default=0 -- androidboot.hardware=redroid androidboot.redroid_width=$SNAP_W androidboot.redroid_height=$SNAP_H androidboot.redroid_dpi=$SNAP_DPI androidboot.use_redroid_stream=1 androidboot.use_memfd=1 androidboot.selinux=permissive androidboot.redroid_gpu_mode=guest androidboot.webdroid_debug=1 androidboot.webdroid_preboot=1' || true
     grep -a 'webdroid:' /web/preboot.log | cut -c1-160
     grep -aq 'preboot complete' /web/preboot.log || { echo 'PREBOOT FAILED (see .build/android-web/preboot.log)'; exit 1; }
     e2fsck -fy /web/redroid.ext4 >/dev/null 2>&1 || true

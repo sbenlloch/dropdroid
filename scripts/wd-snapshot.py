@@ -27,7 +27,7 @@ import time
 def append(w, h, dpi):
     # Must match web/src/engine/qemu.ts (Android mode), plus snapshot mode.
     return " ".join([
-        "console=ttyAMA0", "root=/dev/vda", "rw", "init=/init", "printk.devkmsg=on",
+        "console=ttyAMA0", "root=/dev/vda", "rw", "init=/init", "printk.devkmsg=on", "vt.global_cursor_default=0",
         "init_on_free=1",
         "--",
         "androidboot.hardware=redroid",

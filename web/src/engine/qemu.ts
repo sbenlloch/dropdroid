@@ -208,7 +208,7 @@ export class QemuEngine implements GuestEngine {
     // redroid's init reads androidboot.* from its *argv* (the container CMD), not
     // from /proc/cmdline: everything after "--" is handed to /init as arguments.
     const append = [
-      "console=ttyAMA0", "root=/dev/vda", "rw", "init=/init", "printk.devkmsg=on", "--",
+      "console=ttyAMA0", "root=/dev/vda", "rw", "init=/init", "printk.devkmsg=on", "vt.global_cursor_default=0", "--",
       "androidboot.hardware=redroid",
       `androidboot.redroid_width=${g.w}`, `androidboot.redroid_height=${g.h}`,
       `androidboot.redroid_dpi=${g.dpi}`,
