@@ -7,6 +7,7 @@ import { ic, logo } from "./ui/icons";
 import { MockEngine } from "./engine/mock";
 import { QemuEngine, androidAvailable, androidGeometry, androidInstantGeometry, KEY } from "./engine/qemu";
 import type { GuestEngine, InstallStep } from "./engine/types";
+import { formatElapsed, installActivity, installHint } from "./ui/install-progress";
 import { inspectApk, humanSize, type ApkReport } from "./apk/inspect";
 
 const qs = new URLSearchParams(location.search);
@@ -122,8 +123,10 @@ app.innerHTML = `<nav class="sitenav">
             <div class="report" id="report" hidden></div>
             <div class="steps" id="steps" hidden>
               <div data-step="upload"><i></i><span>Copy into the device</span><em></em></div>
-              <div data-step="install"><i></i><span>Install &amp; optimize (dex2oat)</span><em></em></div>
+              <div data-step="install"><i></i><span>Install &amp; verify</span><em></em></div>
               <div data-step="launch"><i></i><span>Launch</span><em></em></div>
+              <p class="steps__activity" id="activity" aria-live="polite"></p>
+              <p class="steps__hint" id="hint"></p>
             </div>
             <div class="installed">
               <div class="installed__head"><span>Installed apps</span>
@@ -328,7 +331,7 @@ async function boot(): Promise<void> {
     }
     await engine.boot(profile, frame.canvas, log);
     if (qemu && qemu.guest === "android") {
-      qemu.openPipe(0, logcatCon.write);
+      qemu.openPipe(0, (text) => { logcatCon.write(text); noteActivity(text); });
       shellCh = qemu.attachShell(shellCon.write);
       setTimeout(refreshApps, 1500);
     }
@@ -530,6 +533,32 @@ function setStep(step: InstallStep | "reset", pct?: number, err?: string): void 
   });
 }
 
+let watch: { step: InstallStep; since: number; timer: number } | null = null;
+
+function noteActivity(text: string): void {
+  if (!watch) return;
+  const what = installActivity(text);
+  if (what) $("activity").textContent = what;
+}
+
+/** Ticks the elapsed time of the running step; null stops it. */
+function watchStep(step: InstallStep | null): void {
+  if (watch && watch.step === step) return;
+  if (watch) clearInterval(watch.timer);
+  watch = null;
+  $("activity").textContent = "";
+  $("hint").textContent = "";
+  if (!step || step === "done") return;
+  const since = performance.now();
+  const timer = window.setInterval(() => {
+    const ms = performance.now() - since;
+    const em = steps.querySelector<HTMLElement>(`[data-step="${step}"] em`)!;
+    if (step !== "upload") em.textContent = formatElapsed(ms);
+    $("hint").textContent = installHint(step, ms);
+  }, 1000);
+  watch = { step, since, timer };
+}
+
 async function handleApk(file: File): Promise<void> {
   showTab("apps");
   if (shellEl.classList.contains("nodock")) { shellEl.classList.remove("nodock"); fitDevice(); }
@@ -550,10 +579,12 @@ async function handleApk(file: File): Promise<void> {
   setStep("reset");
   const res = await engine.installApk(file, log, (step, pct) => {
     setStep(step, pct);
+    watchStep(step);
     if (step === "upload") setStatus(`Copying ${file.name} into the device…`, "busy", pct);
-    if (step === "install") setStatus(`Android is installing ${r.packageName ?? file.name} (verifying + compiling)…`, "busy");
+    if (step === "install") setStatus(`Android is installing ${r.packageName ?? file.name} (verifying)…`, "busy");
     if (step === "launch") setStatus(`Launching ${r.packageName ?? ""}…`, "busy");
   }, r.packageName);
+  watchStep(null);
   if (res.ok) {
     setStep("done");
     setStatus(`Installed ${res.detail}.`, "live");

@@ -215,6 +215,9 @@ code { font: 0.92em var(--mono); background: rgba(255,255,255,.06); padding: 1px
 .steps .done i { background: var(--g1); border-color: var(--g1); }
 .steps .err { color: var(--danger); }
 .steps .err i { border-color: var(--danger); background: var(--danger); }
+.steps__activity, .steps__hint { margin: 0; font-size: 12px; color: var(--muted); }
+.steps__activity { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+.steps__activity:empty, .steps__hint:empty { display: none; }
 .installed { display: flex; flex-direction: column; gap: 6px; }
 .installed__head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; font-weight: 700; color: var(--muted-2); padding: 0 2px; }
 .linkbtn { border: none; background: none; color: var(--muted-2); cursor: pointer; display: grid; place-items: center; }

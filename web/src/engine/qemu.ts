@@ -1,6 +1,7 @@
 import { WdPipe, ShellChannel } from "./pipes";
 import { Presenter, type FrameStats, type PixelOrder } from "./present";
 import type { DeviceProfile, Orientation } from "../devices/types";
+import { pickGeometry } from "./geometry";
 import type { GuestEngine, InstallResult, InstallStep, LogFn } from "./types";
 
 /**
@@ -175,7 +176,6 @@ export class QemuEngine implements GuestEngine {
 
   /** Android 12 (redroid) on our binder kernel; rootfs streamed by the wdchunk driver. */
   private async prepareAndroid(profile: DeviceProfile, Module: any, log: LogFn): Promise<void> {
-    const g = androidGeometry(profile);
     this.onProgress?.("Downloading Android kernel…");
     const build = await androidBuild();
     if (!build) throw new Error(`Android image not served (${ANDROID_BASE}disk.json missing)`);
@@ -185,13 +185,15 @@ export class QemuEngine implements GuestEngine {
     const kernel = new Uint8Array(await res.arrayBuffer());
     log(`[android] image build ${build.id}`);
     this.pixelOrder = build.fb === "rgba" ? "rgba" : "bgrx";
+    const qs0 = new URLSearchParams(location.search);
+    const st = build.state;
+    const wanted = androidGeometry(profile);
+    const g = qs0.has("cold") ? wanted : pickGeometry(wanted, st);
     this.geometry = g;
     this.hasDataPort = !!build.data;
     // Instant-on: restore the saved VM (same QEMU, machine and devices, booted
     // natively until the app was on screen) instead of booting for minutes.
     // Only valid for the geometry it was saved with; ?cold=1 forces a boot.
-    const qs0 = new URLSearchParams(location.search);
-    const st = build.state;
     this.restoring = !!st && st.w === g.w && st.h === g.h && st.dpi === g.dpi && !qs0.has("cold");
     log(this.restoring
       ? `[android] instant-on: restoring the saved VM (${DISK}state/)`
@@ -472,8 +474,10 @@ export class QemuEngine implements GuestEngine {
     const secs = (performance.now() - t0) / 1000;
     log(`[apk] transferred in ${secs.toFixed(1)} s (${(file.size / 1048576 / secs).toFixed(1)} MB/s)`);
     onStep?.("install");
-    log("[apk] pm install -r -g (Android verifies and compiles the app — can take minutes under emulation)…");
-    const inst = await sh.exec(`pm install -r -g ${dst}; rm -f ${dst}`, 30 * 60_000);
+    log("[apk] pm install -r -g (verify only, no ahead-of-time compile)…");
+    // compiling the whole app under emulation takes many times longer than the
+    // install itself and does not make it start any faster
+    const inst = await sh.exec(`setprop pm.dexopt.install verify; pm install -r -g ${dst}; rm -f ${dst}`, 30 * 60_000);
     const msg = inst.out.trim().split("\n").pop() ?? "";
     log(`[apk] pm install: ${msg}`);
     if (!/Success/.test(inst.out)) return { ok: false, detail: msg || "pm install failed" };
