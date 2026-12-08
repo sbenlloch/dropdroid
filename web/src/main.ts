@@ -7,6 +7,8 @@ import { ic, logo } from "./ui/icons";
 import { MockEngine } from "./engine/mock";
 import { QemuEngine, androidAvailable, androidGeometry, androidInstantGeometry, KEY } from "./engine/qemu";
 import type { GuestEngine, InstallStep } from "./engine/types";
+import { pickGeometry } from "./engine/geometry";
+import compat from "./compat.json";
 import { formatElapsed, installActivity, installHint } from "./ui/install-progress";
 import { inspectApk, humanSize, type ApkReport } from "./apk/inspect";
 
@@ -32,7 +34,8 @@ app.innerHTML = `<nav class="sitenav">
   <a class="brand" href="#top" aria-label="WebDroid">${logo(30)}
     <span class="brand__word">WebDroid</span><span class="brand__tag">${isReal ? "Preview" : "Demo"}</span></a>
   <div class="sitenav__links">
-    <a href="#how">How it works</a><a href="#features">Features</a><a href="#limits">Limits</a>
+    <a href="#how">How it works</a>
+    <a href="#apps">Apps</a><a href="#features">Features</a><a href="#limits">Limits</a>
   </div>
   <button class="iconbtn" id="themeBtn" title="Light / dark theme">${ic.theme}</button>
   <a class="btn btn--primary" href="#studio" id="ctaNav">${ic.play}<span>Launch</span></a>
@@ -156,7 +159,7 @@ app.innerHTML = `<nav class="sitenav">
   <section class="wrap how" id="how">
     <h2 class="section-title">How it works</h2>
     <div class="how__step"><span>1</span><h3>Restore, don't boot</h3><p>A phone that already booted is saved once and shipped as compressed, content-addressed chunks. Your browser resumes it — seconds instead of minutes.</p></div>
-    <div class="how__step"><span>2</span><h3>Stream only what's touched</h3><p>The 2 GB system image is never downloaded whole: the virtual disk fetches 4 MB chunks on demand and caches them forever.</p></div>
+    <div class="how__step"><span>2</span><h3>Stream only what's touched</h3><p>The 2.7 GB system image is never downloaded whole: the virtual disk fetches 1 MB chunks on demand and caches them forever.</p></div>
     <div class="how__step"><span>3</span><h3>Drop an APK</h3><p>It's inspected in the page (package, ABIs, SDK), copied into the device and installed by Android's own package manager.</p></div>
   </section>
 
@@ -168,10 +171,16 @@ app.innerHTML = `<nav class="sitenav">
     <div class="card"><div class="card__ic">${ic.layers}</div><h3>Developer tools built in</h3><p>Logcat with filters, a root <code>adb</code>-style shell and the kernel console, side by side with the phone.</p></div>
   </section>
 
+  <section class="wrap compat" id="apps">
+    <h2 class="section-title">Tested apps</h2>
+    <p class="compat__note">Each one installs, opens and draws in our automated test of this Android image (run on the same emulator built natively, so it does not measure browser speed).</p>
+    <ul class="compat__list">${compat.map((a) => `<li><b>${a.name}</b><span>${a.kind}</span></li>`).join("")}</ul>
+  </section>
+
   <section class="wrap limits" id="limits">
     <h2>Honest limits</h2>
     <ul>
-      <li>Full-system emulation in a tab is roughly 20× slower than a phone: fine for most apps, not for games.</li>
+      <li>Full-system emulation in a tab is many times slower than a phone, and graphics are drawn by the CPU: a new app can take minutes to show its first screen. Not for games.</li>
       <li>Apps that need Google Play Services / SafetyNet won't run (no GMS is shipped).</li>
       <li>Device profiles set the screen, density and frame; underneath it's always Android 12.</li>
       <li>Needs a desktop browser with cross-origin isolation (SharedArrayBuffer) and ~4 GB of free RAM.</li>
@@ -200,7 +209,7 @@ const apkInput = $<HTMLInputElement>("apkInput");
 for (const p of DEVICE_PROFILES) {
   const o = document.createElement("option");
   o.value = p.id;
-  const fast = instant && (() => { const g = androidGeometry(p); return g.w === instant.w && g.h === instant.h && g.dpi === instant.dpi; })();
+  const fast = instant && pickGeometry(androidGeometry(p), instant) === instant;
   o.textContent = p.name + (fast ? "  ⚡ instant" : "");
   deviceSel.appendChild(o);
 }

@@ -1,0 +1,12 @@
+{
+  "id": "mid-range",
+  "name": "Mid-range 20:9",
+  "width": 1080,
+  "height": 2400,
+  "dpi": 420,
+  "cornerRadius": 40,
+  "safeInsets": { "top": 44, "bottom": 24, "left": 0, "right": 0 },
+  "defaultOrientation": "portrait",
+  "targetImage": "aosp-arm64-12",
+  "accent": "#8b5cf6"
+}

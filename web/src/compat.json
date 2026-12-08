@@ -1,0 +1,10 @@
+[
+  { "name": "a sample app", "kind": "Media player" },
+  { "name": "CPU Info", "kind": "System tool" },
+  { "name": "Termux", "kind": "Terminal, native code" },
+  { "name": "Shader Editor", "kind": "OpenGL ES" },
+  { "name": "Markor", "kind": "Text editor" },
+  { "name": "F-Droid", "kind": "App store" },
+  { "name": "Fossify Gallery", "kind": "Photo gallery" },
+  { "name": "Privacy Friendly Solitaire", "kind": "Card game" }
+]
