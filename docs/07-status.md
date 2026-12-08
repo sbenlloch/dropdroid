@@ -466,3 +466,20 @@ bytes. Real JITs don't do this.
 waited at most 2 s per GPU composition. It then presented half-rasterised
 frames, which showed up as a "staircase" of rows. `scripts/patch-surfaceflinger.py`
 raises the limit to about 69 s, and `apply-overlay.sh` applies it.
+
+## 2026-12-08 — APK testing and speed
+
+- `scripts/apk-test.py` installs and opens APKs on the native build of the
+  engine, restoring the served snapshot (`-snapshot`: the restored RAM only
+  matches a pristine disk; without it later runs read corrupted files).
+  `scripts/apk-bench.sh NAME [--setprop k=v]` compares guest settings.
+  8/8 test apps pass. Native passes do not measure browser speed.
+- Installs: `pm.dexopt.install=verify` instead of `speed`. cpuinfo in Chrome
+  went from ~11 min to ~72 s; native cold start was not worse.
+- Renderer: `debug.hwui.renderer=skiavk` skips ANGLE (cold start 10-30% faster
+  natively). Needs `scripts/patch-hwui.py`: SwiftShader cannot export sync-fd
+  semaphores, so unpatched HWUI presents undrawn (black) buffers.
+- Snapshot at 540x1212; ART JIT back on (no crash seen in the browser run).
+  The individual effect of each on browser speed was not measured.
+- Open: first frame of a newly installed app took 4-5 min in Chrome (before
+  skiavk). RenderThread (SwiftShader) is where the time goes.
