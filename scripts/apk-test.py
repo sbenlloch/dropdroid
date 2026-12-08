@@ -144,10 +144,18 @@ def screendump(qmp, ppm_path):
         return False
 
 
+def swap_red_blue(image):
+    r, g, b = image.convert("RGB").split()
+    from PIL import Image
+    return Image.merge("RGB", (b, g, r))
+
+
 def ppm_to_png(ppm, png):
     try:
         from PIL import Image
-        Image.open(ppm).save(png)
+        # wd-fbsink writes raw RGBA rows into a BGRX framebuffer (the page
+        # swizzles on the GPU), so a screendump has red and blue swapped
+        swap_red_blue(Image.open(ppm)).save(png)
         os.remove(ppm)
         return png
     except Exception:

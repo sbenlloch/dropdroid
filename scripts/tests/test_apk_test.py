@@ -65,3 +65,11 @@ class BlankScreenTest(unittest.TestCase):
 
     def test_app_content_is_not_blank(self):
         self.assertFalse(apk_test.is_blank(self.frame(content=True)))
+
+
+class ChannelOrderTest(unittest.TestCase):
+    def test_swaps_red_and_blue_of_rgba_framebuffer(self):
+        from PIL import Image
+        dumped = Image.new("RGB", (1, 1), (210, 118, 25))
+        fixed = apk_test.swap_red_blue(dumped)
+        self.assertEqual(fixed.getpixel((0, 0)), (25, 118, 210))

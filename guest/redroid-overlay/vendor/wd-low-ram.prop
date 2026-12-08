@@ -17,3 +17,6 @@ pm.dexopt.bg-dexopt=speed
 # The image is arm64-only: installd must run dex2oat64 (dex2oat32 doesn't exist,
 # so without this every dexopt failed and all app code ran interpreted).
 dalvik.vm.dex2oat64.enabled=true
+# Draw straight to Vulkan (SwiftShader), skipping ANGLE's GL translation.
+# Needs scripts/patch-hwui.py, otherwise apps stay black.
+debug.hwui.renderer=skiavk
