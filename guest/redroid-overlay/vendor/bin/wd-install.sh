@@ -34,7 +34,8 @@ for apk in "$DIR"/*.apk; do
   key="$(basename "$apk")-$(stat -c %s "$apk")"
   if [ -f "$MARK/$key" ]; then log "already installed: $key"; continue; fi
   log "installing $apk ($(stat -c %s "$apk") bytes)"
-  out=$(pm install -r -g "$apk" 2>&1)
+  # preinstalled apps are compiled once on the build host: full AOT is free here
+  out=$(pm install -r -g "$apk" 2>&1; cmd package compile -m speed -a 2>&1 | tail -1)
   log "pm install: $out"
   case "$out" in *Success*) touch "$MARK/$key" ;; esac
 done
