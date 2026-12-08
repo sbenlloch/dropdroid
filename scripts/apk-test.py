@@ -172,6 +172,13 @@ def geometry(disk_json):
     return state["w"], state["h"], state["dpi"]
 
 
+def is_blank(image):
+    """True when the app area (without system bars) is one flat colour."""
+    w, h = image.size
+    area = image.crop((0, h // 10, w, h - h // 8)).convert("RGB")
+    return all(low == high for low, high in area.getextrema())
+
+
 def classify(frames, foreground, crash):
     if re.search(r"FATAL|ANR in|died", crash):
         return "CRASH"
@@ -277,6 +284,10 @@ def test_apk(sh, data_path, qmp, apk, outdir):
         f.write(sh.exec("logcat -d -b main -t 1500 2>/dev/null")[1])
 
     r["result"] = classify(frames, r["foreground"], r["crash"])
+    if r["result"] == "PASS" and r.get("screenshot"):
+        from PIL import Image
+        if is_blank(Image.open(os.path.join(ROOT, r["screenshot"]))):
+            r["result"] = "BLANK"
     r["total_s"] = round(time.time() - t0, 1)
     return r
 

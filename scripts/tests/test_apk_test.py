@@ -47,3 +47,21 @@ class GeometryTest(unittest.TestCase):
     def test_reads_snapshot_geometry(self):
         text = '{"state": {"w": 540, "h": 1212, "dpi": 211}}'
         self.assertEqual(apk_test.geometry(text), (540, 1212, 211))
+
+
+class BlankScreenTest(unittest.TestCase):
+    def frame(self, content):
+        from PIL import Image, ImageDraw
+        image = Image.new("RGB", (100, 200), "black")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 99, 9), fill="white")     # status bar
+        draw.rectangle((0, 180, 99, 199), fill="white")  # nav bar
+        if content:
+            draw.rectangle((20, 50, 80, 150), fill="orange")
+        return image
+
+    def test_only_system_bars_is_blank(self):
+        self.assertTrue(apk_test.is_blank(self.frame(content=False)))
+
+    def test_app_content_is_not_blank(self):
+        self.assertFalse(apk_test.is_blank(self.frame(content=True)))
