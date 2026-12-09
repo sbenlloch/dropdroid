@@ -57,7 +57,7 @@ app.innerHTML = `<nav class="sitenav">
         <a class="btn btn--ghost btn--lg" href="#how">How it works</a>
       </div>
       <ul class="hero__facts">
-        <li><b>~5 s</b><span>to a running phone</span></li>
+        <li><b>6–20 s</b><span>to a running phone</span></li>
         <li><b>0</b><span>servers or uploads</span></li>
         <li><b>ARM64</b><span>native app code</span></li>
       </ul>
