@@ -10,6 +10,7 @@ import type { GuestEngine, InstallStep } from "./engine/types";
 import { pickGeometry } from "./engine/geometry";
 import compat from "./compat.json";
 import { apkFromQuery } from "./share-link";
+import { assessSupport, currentEnvironment } from "./support";
 import { formatElapsed, installActivity, installHint } from "./ui/install-progress";
 import { inspectApk, humanSize, type ApkReport } from "./apk/inspect";
 
@@ -24,6 +25,7 @@ async function enginePresent(): Promise<boolean> {
 }
 const engine: GuestEngine = (await enginePresent()) ? new QemuEngine() : new MockEngine();
 const qemu = engine instanceof QemuEngine ? engine : null;
+if (new URLSearchParams(location.search).has("debug")) (window as unknown as { wd: unknown }).wd = { qemu };
 const isReal = !!qemu;
 (window as any).__wd = qemu; // debugging / test harness hook
 const hasAndroid = isReal && (await androidAvailable());
@@ -633,4 +635,13 @@ setStatus(
     : isReal ? "Ready. The Android image isn't served here — Linux test guest available." : "Preview mode (engine not found): simulated device.",
 );
 if (sharedApk) setStatus(`This link installs ${sharedApk.pathname.split("/").pop()} once the device is on. Power on to start.`, "idle");
-if (qs.has("autoboot")) void boot();
+const support = qemu ? assessSupport(currentEnvironment()) : { blocking: [], warnings: [] };
+support.warnings.forEach((w) => log(`[support] ${w}`));
+if (support.blocking.length) {
+  bootBtn.disabled = true;
+  setStatus(support.blocking[0], "err");
+  support.blocking.forEach((b) => log(`[support] ${b}`));
+} else if (support.warnings.length) {
+  setStatus(`${support.warnings[0]} You can still try.`, "idle");
+}
+if (qs.has("autoboot") && !support.blocking.length) void boot();
