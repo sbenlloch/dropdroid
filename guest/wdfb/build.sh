@@ -22,4 +22,6 @@ docker run --rm -v "$ROOT":/w -w /w ubuntu:24.04 bash -lc '
   command -v aarch64-linux-gnu-gcc >/dev/null || { apt-get update -qq && apt-get install -y -qq gcc-aarch64-linux-gnu linux-libc-dev-arm64-cross >/dev/null; }
   aarch64-linux-gnu-gcc -O2 -static -Wall -o guest/redroid-overlay/vendor/bin/wd-fbsink guest/wdfb/wd-fbsink.c
   aarch64-linux-gnu-strip guest/redroid-overlay/vendor/bin/wd-fbsink
-  ls -la guest/redroid-overlay/vendor/bin/wd-fbsink'
+  aarch64-linux-gnu-gcc -O2 -static -Wall -o guest/redroid-overlay/vendor/bin/wd-watch guest/wdfb/wd-watch.c
+  aarch64-linux-gnu-strip guest/redroid-overlay/vendor/bin/wd-watch
+  ls -la guest/redroid-overlay/vendor/bin/wd-fbsink guest/redroid-overlay/vendor/bin/wd-watch'

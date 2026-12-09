@@ -5,6 +5,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SRC=/w/.build/virgl-wasm/src/virglrenderer-1.0.0
+python3 "$ROOT/guest/virgl-wasm/apply-patches.py" "$ROOT/.build/virgl-wasm/src/virglrenderer-1.0.0"
 python3 "$ROOT/guest/virgl-wasm/gen-shim.py" "$ROOT/.build/virgl-wasm/gl-headers" "$ROOT/.build/virgl-wasm/shim-gen" "$ROOT/.build/virgl-wasm/src/virglrenderer-1.0.0"
 docker run --rm -v "$ROOT":/w -w /w buildqemu bash -lc '
   set -u

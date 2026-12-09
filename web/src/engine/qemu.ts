@@ -132,6 +132,7 @@ export class QemuEngine implements GuestEngine {
     Module.locateFile = (p: string) => ENGINE_BASE + p;
     Module.mainScriptUrlOrBlob = location.origin + ENGINE_BASE + "out.js";
     Module.print = (t: string) => log(t);
+    Module.virglDebug = new URLSearchParams(location.search).get("virgldebug") || "";
     Module.printErr = (t: string) => log("[err] " + t);
     Module.onAbort = (t: string) => log("[ABORT] " + t);
     // Emscripten download/instantiate status → on-screen overlay + log.
@@ -221,6 +222,7 @@ export class QemuEngine implements GuestEngine {
       "androidboot.use_memfd=1", "androidboot.selinux=permissive",
       `androidboot.redroid_gpu_mode=${GPU_MODE ? "host" : "guest"}`,
       "androidboot.webdroid_debug=1",
+      ...(new URLSearchParams(location.search).has("watch") ? ["androidboot.webdroid_watch=1"] : []),
     ].join(" ");
     const qs = new URLSearchParams(location.search);
     Module.arguments = [
@@ -230,7 +232,7 @@ export class QemuEngine implements GuestEngine {
       "-accel", `tcg,tb-size=${qs.get("tb") || "256"}`, "-smp", qs.get("smp") || "4",
       "-kernel", "/pack/Image",
       "-drive", `file=wdchunk:${location.origin}${DISK.slice(0, -1)},format=raw,if=virtio`,
-      "-device", `${GPU_MODE ? "virtio-gpu-gl-pci" : "virtio-gpu-pci"},xres=${g.w},yres=${g.h}`,
+      "-device", `${GPU_MODE ? "virtio-gpu-gl-pci" : "virtio-gpu-pci"},xres=${g.w},yres=${g.h}${GPU_MODE && qs.has("gpustats") ? ",stats=on" : ""}`,
       "-device", "virtio-keyboard-pci",
       "-device", "virtio-tablet-pci",
       // page panels: wdpipe chardevs (shared-memory rings) -> /dev/hvc0 logcat, /dev/hvc1 shell

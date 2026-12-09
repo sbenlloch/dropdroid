@@ -54,6 +54,8 @@ Libs:
 Cflags: -I/virglsrc/shim -I/virgl/shim-gen
 EOF
   LDFLAGS="$LDFLAGS -Wl,--error-limit=0 -sFULL_ES3=1 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2"
+  # GL_ASSERT=1: log every WebGL error with the failing call (debug builds only)
+  [ "${GL_ASSERT:-0}" = 1 ] && LDFLAGS="$LDFLAGS -sGL_ASSERTIONS=1"
   GPU_CONFIG="--enable-virglrenderer --enable-opengl"
   PKGP="/virgl/pc:/build/target/lib/pkgconfig"
 else

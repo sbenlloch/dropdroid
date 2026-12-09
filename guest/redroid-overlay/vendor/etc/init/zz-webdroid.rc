@@ -67,3 +67,13 @@ on post-fs-data
 # the default image is SwiftShader's and fails here (no usable Vulkan driver).
 on early-init && property:ro.boot.redroid_gpu_mode=host
     setprop debug.hwui.renderer skiagl
+
+# Debugging aid (androidboot.webdroid_watch=1): periodic SysRq dump of blocked tasks.
+service wd_watch /vendor/bin/wd-watch
+    user root
+    group root
+    disabled
+    oneshot
+
+on early-init && property:ro.boot.webdroid_watch=1
+    start wd_watch
