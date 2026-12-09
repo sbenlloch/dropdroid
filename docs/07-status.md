@@ -498,3 +498,16 @@ raises the limit to about 69 s, and `apply-overlay.sh` applies it.
 - Open levers: compile wasm TBs on a spare thread (up to ~13% of vCPU time was
   spent compiling), cut per-TB dispatch cost (no direct block chaining in the
   wasm backend), Memory64 only if more than ~2 GB of guest RAM is ever needed.
+
+### State at the end of the 2026-12-08/09 session
+
+- Served image: `disk-20261209124942` (540x1212 snapshot, ART JIT on, installs verify
+  only, HWUI on Vulkan with `patch-hwui.py`, console cursor hidden). 8/8 test apps pass
+  natively; Chrome restores it in 8.5 s.
+- Chrome, cpuinfo: install ~70 s; first screen 3m06-3m26 (gallery 2m16-2m41).
+- Next steps, in order of expected value: (1) a profiling harness for the wasm engine
+  (Node `--cpu-prof` on the engine, or Chrome traces) to split vCPU time between
+  translation, interpretation and compiled code; (2) Android 13/14 redroid images through
+  the same pipeline (new rootfs + snapshot; kernel already has binder); (3) Memory64
+  only if more than ~2 GB of guest RAM is needed; (4) WebGPU/virgl for hardware
+  rendering: weeks, no guarantee.
