@@ -29,3 +29,19 @@ test("explains long installs only after a while", () => {
 test("does not claim compilation when dex2oat only verifies", () => {
     assert.equal(installActivity("I/dex2oat64( 9): verify"), "Checking app code");
 });
+
+import { displayedFrom } from "../src/ui/install-progress.ts";
+
+test("reads when Android reports an activity as displayed", () => {
+    const line = "I ActivityTaskManager( 431): Displayed com.kgurgul.cpuinfo/.HostActivity: +3m18s433ms\n";
+    assert.deepEqual(displayedFrom(line), { pkg: "com.kgurgul.cpuinfo", took: "3m18s433ms" });
+});
+
+test("ignores other lines when looking for displayed", () => {
+    assert.equal(displayedFrom("D/ConnectivityService( 4): x"), null);
+});
+
+test("explains the first draw while launching", () => {
+    assert.match(installHint("launch", 20_000), /first/i);
+    assert.equal(installHint("launch", 2_000), "");
+});

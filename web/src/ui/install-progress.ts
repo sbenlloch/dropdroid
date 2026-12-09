@@ -17,7 +17,18 @@ export function installActivity(chunk: string): string | null {
     return null;
 }
 
+export function displayedFrom(chunk: string): { pkg: string; took: string } | null {
+    const m = /Displayed ([\w.]+)\/\S+: \+(\S+)/.exec(chunk);
+    return m ? { pkg: m[1], took: m[2] } : null;
+}
+
+const SLOW_LAUNCH_MS = 10_000;
+
 export function installHint(step: InstallStep, elapsedMs: number): string {
+    if (step === "launch" && elapsedMs >= SLOW_LAUNCH_MS) {
+        return "First draw of a new app: Android compiles its graphics on the emulated " +
+            "CPU, which takes a few minutes here. Opening it again is much quicker.";
+    }
     if (step !== "install" || elapsedMs < SLOW_INSTALL_MS) return "";
     return "Still working: Android runs on an emulated processor, so this is far " +
         "slower than on a phone. You can keep using the device meanwhile.";

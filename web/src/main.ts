@@ -11,7 +11,7 @@ import { pickGeometry } from "./engine/geometry";
 import compat from "./compat.json";
 import { apkFromQuery } from "./share-link";
 import { assessSupport, currentEnvironment } from "./support";
-import { formatElapsed, installActivity, installHint } from "./ui/install-progress";
+import { displayedFrom, formatElapsed, installActivity, installHint } from "./ui/install-progress";
 import { inspectApk, humanSize, type ApkReport } from "./apk/inspect";
 
 const qs = new URLSearchParams(location.search);
@@ -563,7 +563,19 @@ function setStep(step: InstallStep | "reset", pct?: number, err?: string): void 
 
 let watch: { step: InstallStep; since: number; timer: number } | null = null;
 
+let displayWaiter: { pkg: string; resolve: (took: string) => void } | null = null;
+
+/** Resolves with Android's own "Displayed" time once the app has drawn. */
+function waitDisplayed(pkg: string, timeoutMs: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { displayWaiter = null; resolve(null); }, timeoutMs);
+    displayWaiter = { pkg, resolve: (took) => { clearTimeout(timer); displayWaiter = null; resolve(took); } };
+  });
+}
+
 function noteActivity(text: string): void {
+  const shown = displayWaiter && displayedFrom(text);
+  if (shown && displayWaiter?.pkg === shown.pkg) displayWaiter.resolve(shown.took);
   if (!watch) return;
   const what = installActivity(text);
   if (what) $("activity").textContent = what;
@@ -606,18 +618,22 @@ async function handleApk(file: File): Promise<void> {
   }
   setStep("reset");
   const res = await engine.installApk(file, log, (step, pct) => {
+    if (step === "done") return; // done = the app has drawn, see below
     setStep(step, pct);
     watchStep(step);
     if (step === "upload") setStatus(`Copying ${file.name} into the device…`, "busy", pct);
     if (step === "install") setStatus(`Android is installing ${r.packageName ?? file.name} (verifying)…`, "busy");
     if (step === "launch") setStatus(`Launching ${r.packageName ?? ""}…`, "busy");
   }, r.packageName);
-  watchStep(null);
   if (res.ok) {
-    setStep("done");
-    setStatus(`Installed ${res.detail}.`, "live");
     void refreshApps();
+    setStatus(`Installed ${res.detail}. Waiting for its first screen…`, "busy");
+    const took = await waitDisplayed(res.detail, 15 * 60_000);
+    watchStep(null);
+    setStep("done");
+    setStatus(took ? `${res.detail} is open (first screen after ${took}).` : `Installed ${res.detail}.`, "live");
   } else {
+    watchStep(null);
     const cur = steps.querySelector<HTMLElement>(".doing")?.dataset.step as InstallStep | undefined;
     setStep(cur ?? "upload", undefined, "failed");
     setStatus(`Install failed: ${res.detail}`, "err");

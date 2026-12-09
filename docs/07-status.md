@@ -493,8 +493,8 @@ raises the limit to about 69 s, and `apply-overlay.sh` applies it.
 - Tried and rejected: keeping idle vCPUs busy with nice-19 loops made cross-thread
   wake-ups worse (futex ping-pong 233 -> 718 us); skipping LLVM's IR passes in
   SwiftShader (3m06 vs 3m18, noise); Subzero backend (no AArch64 support).
-- Kept: SwiftShader JIT codegen level None (patch-swiftshader.py): gallery first
-  frame 2m41 -> 2m16 in Chrome (one run each). Cold start stays 4-11 s natively.
+- SwiftShader JIT codegen level None: gallery 2m41 -> 2m16 but cpuinfo 3m06 -> 3m26 in
+  Chrome (one run each): noise, so it was reverted.
 - Open levers: compile wasm TBs on a spare thread (up to ~13% of vCPU time was
   spent compiling), cut per-TB dispatch cost (no direct block chaining in the
   wasm backend), Memory64 only if more than ~2 GB of guest RAM is ever needed.
