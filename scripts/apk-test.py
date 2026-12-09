@@ -201,30 +201,6 @@ def guest_sha1_matches(sh, local, remote):
     return expected in sh.exec(f"sha1sum {remote}", timeout=600)[1]
 
 
-def replace_file(sh, datasock, local, remote):
-    """Try a patched guest file without rebuilding the image."""
-    staged = "/data/local/tmp/wd-mount-" + os.path.basename(remote)
-    ok, detail = upload(sh, datasock, local, staged)
-    if not ok:
-        sys.exit(f"mount: upload failed ({detail})")
-    rc, out = sh.exec(f"chmod 644 {staged}; chcon u:object_r:system_file:s0 "
-                      f"{staged} 2>/dev/null; mount --bind {staged} {remote}")
-    if rc:
-        sys.exit(f"mount: {out}")
-
-
-def restart_android(sh):
-    """Restart zygote so every process maps the replaced files."""
-    sh.exec("setprop sys.boot_completed 0; setprop ctl.restart zygote")
-    deadline = time.time() + 600
-    while "booted" not in sh.exec(
-            "[ $(getprop sys.boot_completed) = 1 ] && echo booted", 30)[1]:
-        if time.time() > deadline:
-            sys.exit("android did not come back after the restart")
-        time.sleep(5)
-    time.sleep(30)
-
-
 # ---- one APK ----------------------------------------------------------------
 def test_apk(sh, data_path, qmp, apk, outdir):
     name = os.path.basename(apk)
@@ -346,9 +322,6 @@ def main():
     props = []
     while "--setprop" in a:
         props.append(opt("--setprop", ""))
-    mounts = []
-    while "--mount" in a:
-        mounts.append(opt("--mount", "").split("=", 1))
     keep = "--keep" in a
     if keep:
         a.remove("--keep")
@@ -411,10 +384,6 @@ def main():
                 break
             time.sleep(2)
 
-        for local, remote in mounts:
-            replace_file(sh, datasock, local, remote)
-        if mounts:
-            restart_android(sh)
         for prop in props:
             key, _, value = prop.partition("=")
             sh.exec(f"setprop {key} '{value}'")
