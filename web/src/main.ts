@@ -9,6 +9,7 @@ import { QemuEngine, androidAvailable, androidGeometry, androidInstantGeometry, 
 import type { GuestEngine, InstallStep } from "./engine/types";
 import { pickGeometry } from "./engine/geometry";
 import compat from "./compat.json";
+import { apkFromQuery } from "./share-link";
 import { formatElapsed, installActivity, installHint } from "./ui/install-progress";
 import { inspectApk, humanSize, type ApkReport } from "./apk/inspect";
 
@@ -168,6 +169,7 @@ app.innerHTML = `<nav class="sitenav">
     <div class="card"><div class="card__ic">${ic.cpu}</div><h3>ARM-native</h3><p>A real AArch64 CPU is emulated, so ARM <code>.so</code> libraries run as-is — no proprietary x86 translation layer.</p></div>
     <div class="card"><div class="card__ic">${ic.lock}</div><h3>Private by design</h3><p>Static files only. The emulator, the phone and your APKs live in this tab — there is no backend to send them to.</p></div>
     <div class="card"><div class="card__ic">${ic.phone}</div><h3>Feels like a device</h3><p>Big, crisp, GPU-presented screen; portrait and landscape; back, home, volume, screenshots and a root shell.</p></div>
+    <div class="card"><div class="card__ic">${ic.upload}</div><h3>Shareable demos</h3><p>Open <code>?apk=https://…/app.apk</code> and the device installs that app as soon as it is on: a try-it link for customers, testers or docs.</p></div>
     <div class="card"><div class="card__ic">${ic.layers}</div><h3>Developer tools built in</h3><p>Logcat with filters, a root <code>adb</code>-style shell and the kernel console, side by side with the phone.</p></div>
   </section>
 
@@ -301,6 +303,20 @@ function maybeReveal(): void {
 engine.onReady = () => { painted = true; maybeReveal(); };
 
 // ---------------------------------------------------------------- boot
+const sharedApk = apkFromQuery(location.search, location.href);
+
+async function installShared(url: URL): Promise<void> {
+  setStatus(`Downloading ${url.pathname.split("/").pop()}…`, "busy");
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const name = decodeURIComponent(url.pathname.split("/").pop() || "app.apk");
+    await handleApk(new File([await res.blob()], name));
+  } catch (e) {
+    setStatus(`Could not load the linked app (${(e as Error).message}). The server must allow cross-origin downloads.`, "err");
+  }
+}
+
 async function boot(): Promise<void> {
   if (booted || bootBtn.disabled) return;
   const profile = getProfile(deviceSel.value);
@@ -345,6 +361,7 @@ async function boot(): Promise<void> {
       setTimeout(refreshApps, 1500);
     }
     booted = true;
+    if (sharedApk) setTimeout(() => void installShared(sharedApk), 3000);
     bootBtn.innerHTML = `<span class="live-dot"></span><span>Running</span>`;
     bootBtn.className = "btn btn--running";
     $("meters").hidden = !qemu;
@@ -615,4 +632,5 @@ setStatus(
     ? instant ? "Ready. Power on to restore a running Android in seconds." : "Ready. Power on to boot Android."
     : isReal ? "Ready. The Android image isn't served here — Linux test guest available." : "Preview mode (engine not found): simulated device.",
 );
+if (sharedApk) setStatus(`This link installs ${sharedApk.pathname.split("/").pop()} once the device is on. Power on to start.`, "idle");
 if (qs.has("autoboot")) void boot();
