@@ -1,0 +1,244 @@
+From: WebDroid
+Subject: [PATCH] virtio-gpu-gl on WebGL2: virglrenderer scanout read back into the wasmfb surface
+
+- ui/wasmfb.c: DisplayGLCtx over one OffscreenCanvas WebGL2 context (registered with
+  Emscripten's GL layer), GL scanout read back into the shared heap through a plain
+  array (WebGL refuses views on a SharedArrayBuffer), published like any surface.
+- ui/meson.build: no EGL/GBM sources; wasmgl-stubs.c provides qemu_egl_display.
+- hw/display/virtio-gpu-gl.c: no display_opengl check on Emscripten.
+
+---
+--- a/ui/wasmfb.c	2026-12-09 17:10:27.165199530 +0100
++++ b/ui/wasmfb.c	2026-12-09 16:34:22.195005305 +0100
+@@ -19,9 +19,11 @@
+ #include "ui/console.h"
+ #include "ui/surface.h"
+ #include "ui/input.h"
++#include "qemu/error-report.h"
+ 
+ #ifdef __EMSCRIPTEN__
+ #include <emscripten.h>
++#include <emscripten/html5.h>
+ 
+ /* Layout kept in sync with the JS bridge (test-gpu/htdocs/fb.html). */
+ typedef struct WasmfbInfo {
+@@ -160,11 +162,147 @@
+     graphic_hw_update(dcl->con);
+ }
+ 
++#ifdef CONFIG_OPENGL
++/*
++ * GPU path (virtio-gpu-gl + virglrenderer): the guest renders on the host GPU
++ * through ONE WebGL2 context that lives in this thread (an OffscreenCanvas created
++ * here, registered with Emscripten's GL layer so virglrenderer's gl* calls reach
++ * it). Scanouts arrive as GL texture names; to hand them to the page they are read
++ * back into the shared heap and published like any other surface. The read goes
++ * through a plain (non-shared) array: WebGL refuses views on a SharedArrayBuffer.
++ */
++EM_JS_DEPS(wasmgl_deps, "$GL");
++
++EM_JS(int, wasmgl_create_context, (void), {
++    const canvas = new OffscreenCanvas(1, 1);
++    const attrs = {alpha: false, depth: false, stencil: false, antialias: false,
++                   premultipliedAlpha: false, preserveDrawingBuffer: false,
++                   powerPreference: 'high-performance'};
++    const ctx = canvas.getContext('webgl2', attrs);
++    if (!ctx) return 0;
++    const handle = GL.registerContext(ctx, {majorVersion: 2, minorVersion: 0,
++                                            enableExtensionsByDefault: true});
++    GL.makeContextCurrent(handle);
++    for (const name of ctx.getSupportedExtensions()) ctx.getExtension(name);
++    return handle;
++});
++
++EM_JS(void, wasmgl_read_texture, (int tex, int w, int h, int flip, uint8_t *dst), {
++    const gl = GL.currentContext.GLctx;
++    if (!Module.__wasmgl) {
++        Module.__wasmgl = {fbo: gl.createFramebuffer(), buf: null};
++    }
++    const st = Module.__wasmgl;
++    if (!st.buf || st.buf.length !== w * h * 4) st.buf = new Uint8Array(w * h * 4);
++    const prev = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
++    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, st.fbo);
++    gl.framebufferTexture2D(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, GL.textures[tex], 0);
++    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, st.buf);
++    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, prev);
++    const row = w * 4;
++    if (flip) {
++        for (let y = 0; y < h; y++) {
++            HEAPU8.set(st.buf.subarray((h - 1 - y) * row, (h - y) * row), dst + y * row);
++        }
++    } else {
++        HEAPU8.set(st.buf, dst);
++    }
++});
++
++static int wasmgl_handle;
++static struct {
++    uint32_t tex, w, h;
++    bool y0_top;
++    uint8_t *pixels;
++    DisplaySurface *surface;
++} wasmgl_scan;
++
++static bool wasmgl_ctx_is_compatible_dcl(DisplayGLCtx *dgc, DisplayChangeListener *dcl)
++{
++    return true;
++}
++
++static QEMUGLContext wasmgl_ctx_create(DisplayGLCtx *dgc, QEMUGLParams *params)
++{
++    /* every guest GL context shares the one WebGL2 context */
++    if (!wasmgl_handle) {
++        wasmgl_handle = wasmgl_create_context();
++        if (!wasmgl_handle) {
++            error_report("wasmgl: WebGL2 is not available in this thread");
++            return NULL;
++        }
++    }
++    return (QEMUGLContext)(uintptr_t)wasmgl_handle;
++}
++
++static void wasmgl_ctx_destroy(DisplayGLCtx *dgc, QEMUGLContext ctx)
++{
++}
++
++static int wasmgl_ctx_make_current(DisplayGLCtx *dgc, QEMUGLContext ctx)
++{
++    return emscripten_webgl_make_context_current((int)(uintptr_t)ctx) ? -1 : 0;
++}
++
++static const DisplayGLCtxOps wasmgl_ctx_ops = {
++    .dpy_gl_ctx_is_compatible_dcl = wasmgl_ctx_is_compatible_dcl,
++    .dpy_gl_ctx_create            = wasmgl_ctx_create,
++    .dpy_gl_ctx_destroy           = wasmgl_ctx_destroy,
++    .dpy_gl_ctx_make_current      = wasmgl_ctx_make_current,
++};
++
++static DisplayGLCtx wasmgl_dgc = { .ops = &wasmgl_ctx_ops };
++
++static void wasmgl_scanout_disable(DisplayChangeListener *dcl)
++{
++    wasmgl_scan.tex = 0;
++}
++
++static void wasmgl_scanout_texture(DisplayChangeListener *dcl,
++                                   uint32_t backing_id, bool backing_y_0_top,
++                                   uint32_t backing_width, uint32_t backing_height,
++                                   uint32_t x, uint32_t y, uint32_t w, uint32_t h,
++                                   void *d3d_tex2d)
++{
++    wasmgl_scan.tex = backing_id;
++    wasmgl_scan.y0_top = backing_y_0_top;
++    if (wasmgl_scan.w != backing_width || wasmgl_scan.h != backing_height ||
++        !wasmgl_scan.surface) {
++        wasmgl_scan.w = backing_width;
++        wasmgl_scan.h = backing_height;
++        g_free(wasmgl_scan.pixels);
++        wasmgl_scan.pixels = g_malloc0((size_t)backing_width * backing_height * 4);
++        /* RGBA bytes as read from the GPU: PIXMAN_a8b8g8r8 on little endian */
++        wasmgl_scan.surface = qemu_create_displaysurface_from(
++            backing_width, backing_height, PIXMAN_a8b8g8r8,
++            backing_width * 4, wasmgl_scan.pixels);
++        wasmfb_surface = wasmgl_scan.surface;
++        wasmfb_publish(wasmgl_scan.surface);
++    }
++}
++
++static void wasmgl_update(DisplayChangeListener *dcl,
++                          uint32_t x, uint32_t y, uint32_t w, uint32_t h)
++{
++    if (!wasmgl_scan.tex || !wasmgl_scan.pixels) {
++        return;
++    }
++    wasmgl_read_texture(wasmgl_scan.tex, wasmgl_scan.w, wasmgl_scan.h,
++                        !wasmgl_scan.y0_top, wasmgl_scan.pixels);
++    wasmfb_gfx_update(dcl, 0, 0, wasmgl_scan.w, wasmgl_scan.h);
++}
++#endif /* CONFIG_OPENGL */
++
+ static const DisplayChangeListenerOps wasmfb_ops = {
+     .dpy_name       = "wasmfb",
+     .dpy_refresh    = wasmfb_refresh,
+     .dpy_gfx_update = wasmfb_gfx_update,
+     .dpy_gfx_switch = wasmfb_gfx_switch,
++#ifdef CONFIG_OPENGL
++    .dpy_gl_scanout_disable = wasmgl_scanout_disable,
++    .dpy_gl_scanout_texture = wasmgl_scanout_texture,
++    .dpy_gl_update          = wasmgl_update,
++#endif
+ };
+ 
+ static DisplayChangeListener wasmfb_dcl = {
+@@ -177,6 +315,11 @@
+     /* Bind to the first console (the virtio-gpu scanout on -M virt). If it does
+      * not exist yet, register binds to active_console and tracks its surface. */
+     wasmfb_dcl.con = qemu_console_lookup_by_index(0);
++#ifdef CONFIG_OPENGL
++    if (wasmfb_dcl.con && !console_has_gl(wasmfb_dcl.con)) {
++        qemu_console_set_display_gl_ctx(wasmfb_dcl.con, &wasmgl_dgc);
++    }
++#endif
+     register_displaychangelistener(&wasmfb_dcl);
+     /* ~60 Hz instead of the 30 ms default: input reaches the guest and frames
+      * reach the page up to 14 ms sooner (both are serviced from refresh). */
+diff --git a/ui/meson.build b/ui/meson.build
+--- a/ui/meson.build
++++ b/ui/meson.build
+@@ -60,19 +61,14 @@ endif
+ system_ss.add(opengl)
+ if opengl.found()
+   opengl_ss = ss.source_set()
+-  opengl_ss.add(gbm, pixman)
+-  opengl_ss.add(when: [opengl],
+-               if_true: files('shader.c', 'console-gl.c', 'egl-helpers.c', 'egl-context.c'))
++  # WebDroid: no EGL/GBM windowing in the browser. The GL side of the display
++  # lives in wasmfb.c (WebGL2 through Emscripten); only keep the symbols
++  # virtio-gpu-virgl.c expects from egl-helpers.c.
++  opengl_ss.add(pixman)
++  opengl_ss.add(when: [opengl], if_true: files('wasmgl-stubs.c'))
+   ui_modules += {'opengl' : opengl_ss}
+ endif
+ 
+-if opengl.found()
+-  egl_headless_ss = ss.source_set()
+-  egl_headless_ss.add(when: [opengl, pixman],
+-                      if_true: [files('egl-headless.c'), gbm])
+-  ui_modules += {'egl-headless' : egl_headless_ss}
+-endif
+-
+ if dbus_display
+   dbus_ss = ss.source_set()
+   env = environment()
+diff --git a/hw/display/virtio-gpu-gl.c b/hw/display/virtio-gpu-gl.c
+index e06be60..c6bb991 100644
+--- a/hw/display/virtio-gpu-gl.c
++++ b/hw/display/virtio-gpu-gl.c
+@@ -118,10 +118,13 @@ static void virtio_gpu_gl_device_realize(DeviceState *qdev, Error **errp)
+         return;
+     }
+ 
++#ifndef __EMSCRIPTEN__
++    /* WebDroid: the display is wasmfb (WebGL2); there is no -display gl=on. */
+     if (!display_opengl) {
+         error_setg(errp, "opengl is not available");
+         return;
+     }
++#endif
+ 
+     g->parent_obj.conf.flags |= (1 << VIRTIO_GPU_FLAG_VIRGL_ENABLED);
+     VIRTIO_GPU_BASE(g)->virtio_config.num_capsets =
+diff --git a/ui/wasmgl-stubs.c b/ui/wasmgl-stubs.c
+new file mode 100644
+--- /dev/null	2026-12-09 11:56:05.615628153 +0100
++++ b/ui/wasmgl-stubs.c	2026-12-09 16:28:59.888464845 +0100
+@@ -0,0 +1,9 @@
++/*
++ * Symbols virtio-gpu-virgl.c takes from ui/egl-helpers.c, which WebDroid does not
++ * build (no EGL/GBM in the browser): the WebGL2 context lives in wasmfb.c.
++ */
++#include "qemu/osdep.h"
++#include "ui/egl-helpers.h"
++
++EGLDisplay *qemu_egl_display;
++bool qemu_egl_angle_d3d;
