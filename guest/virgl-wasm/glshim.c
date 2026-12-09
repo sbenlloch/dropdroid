@@ -72,3 +72,10 @@ void glRenderbufferStorageMultisampleEXT(GLenum target, GLsizei samples, GLenum 
 }
 
 int pthread_setname_np(unsigned long thread, const char *name) { (void)thread; (void)name; return 0; }
+
+/* OES/KHR/EXT variants only declared in the GLES extension headers */
+STUB(glClearTexSubImageEXT, (GLuint t, GLint l, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d, GLenum f, GLenum ty, const void *data))
+STUB(glDebugMessageInsertKHR, (GLenum s, GLenum t, GLuint id, GLenum sev, GLsizei len, const GLchar *buf))
+STUB(glDepthRangeIndexedfOES, (GLuint i, GLfloat n, GLfloat f))
+STUB(glReadnPixelsKHR, (GLint x, GLint y, GLsizei w, GLsizei h, GLenum f, GLenum t, GLsizei size, void *data))
+STUB(glBindFragDataLocationIndexedEXT, (GLuint p, GLuint c, GLuint i, const GLchar *n))

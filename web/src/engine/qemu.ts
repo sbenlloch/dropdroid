@@ -2,6 +2,7 @@ import { WdPipe, ShellChannel } from "./pipes";
 import { Presenter, type FrameStats, type PixelOrder } from "./present";
 import type { DeviceProfile, Orientation } from "../devices/types";
 import { pickGeometry } from "./geometry";
+import { engineBase, gpuRequested } from "./mode";
 import type { GuestEngine, InstallResult, InstallStep, LogFn } from "./types";
 
 /**
@@ -18,7 +19,8 @@ import type { GuestEngine, InstallResult, InstallStep, LogFn } from "./types";
  * shared ring the guest drains. See docs/09-display-blocker.md.
  */
 
-const ENGINE_BASE = "/engine/";
+const ENGINE_BASE = engineBase(location.search);
+const GPU_MODE = gpuRequested(location.search);
 /** Android guest assets (kernel + lazily-fetched chunked rootfs), see scripts/build-android-web.sh. */
 export const ANDROID_BASE = "/android/";
 
@@ -194,7 +196,8 @@ export class QemuEngine implements GuestEngine {
     // Instant-on: restore the saved VM (same QEMU, machine and devices, booted
     // natively until the app was on screen) instead of booting for minutes.
     // Only valid for the geometry it was saved with; ?cold=1 forces a boot.
-    this.restoring = !!st && st.w === g.w && st.h === g.h && st.dpi === g.dpi && !qs0.has("cold");
+    // GPU mode cannot restore a saved VM: virgl's host-side GL state cannot be saved
+    this.restoring = !!st && st.w === g.w && st.h === g.h && st.dpi === g.dpi && !qs0.has("cold") && !GPU_MODE;
     log(this.restoring
       ? `[android] instant-on: restoring the saved VM (${DISK}state/)`
       : `[android] cold boot${st ? " (saved VM is for another display geometry)" : ""}`);
@@ -216,18 +219,18 @@ export class QemuEngine implements GuestEngine {
       // (in place of vncserver) copies them to /dev/fb0 -> virtio-gpu -> wasmfb -> canvas.
       "androidboot.use_redroid_stream=1",
       "androidboot.use_memfd=1", "androidboot.selinux=permissive",
-      "androidboot.redroid_gpu_mode=guest",
+      `androidboot.redroid_gpu_mode=${GPU_MODE ? "host" : "guest"}`,
       "androidboot.webdroid_debug=1",
     ].join(" ");
     const qs = new URLSearchParams(location.search);
     Module.arguments = [
       "-nic", "none",
       // QEMU on a 32-bit host (wasm32) caps guest RAM at 2047 MB; zram covers the rest.
-      "-M", "virt", "-cpu", "cortex-a57", "-m", `${qs.get("mem") || "2000"}M`,
+      "-M", "virt", "-cpu", "cortex-a57", "-m", `${qs.get("mem") || (GPU_MODE ? "1800" : "2000")}M`,
       "-accel", `tcg,tb-size=${qs.get("tb") || "256"}`, "-smp", qs.get("smp") || "4",
       "-kernel", "/pack/Image",
       "-drive", `file=wdchunk:${location.origin}${DISK.slice(0, -1)},format=raw,if=virtio`,
-      "-device", `virtio-gpu-pci,xres=${g.w},yres=${g.h}`,
+      "-device", `${GPU_MODE ? "virtio-gpu-gl-pci" : "virtio-gpu-pci"},xres=${g.w},yres=${g.h}`,
       "-device", "virtio-keyboard-pci",
       "-device", "virtio-tablet-pci",
       // page panels: wdpipe chardevs (shared-memory rings) -> /dev/hvc0 logcat, /dev/hvc1 shell

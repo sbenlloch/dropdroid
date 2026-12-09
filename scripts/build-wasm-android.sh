@@ -23,7 +23,8 @@ docker image inspect buildqemu >/dev/null 2>&1 || { echo "toolchain image 'build
 if ! docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   # source mounted read-write: meson fetches the dtc wrap subproject into it
-  docker run -d --name "$NAME" -v "$SRC":/qemu -v "$OBJ":/obj buildqemu sleep infinity >/dev/null
+  docker run -d --name "$NAME" -v "$SRC":/qemu -v "$OBJ":/obj \
+    -v "$ROOT/.build/virgl-wasm":/virgl -v "$ROOT/guest/virgl-wasm":/virglsrc:ro buildqemu sleep infinity >/dev/null
 fi
 
 CFLAGS="-O3 -g -Wno-error=unused-command-line-argument -matomics -mbulk-memory -DNDEBUG -DG_DISABLE_ASSERT \
@@ -31,14 +32,41 @@ CFLAGS="-O3 -g -Wno-error=unused-command-line-argument -matomics -mbulk-memory -
 -sALLOW_TABLE_GROWTH -sTOTAL_MEMORY=$MEM -sWASM_BIGINT -sMALLOC=mimalloc -sEXPORT_ES6=1 \
 -sASYNCIFY_IMPORTS=ffi_call_js"
 LDFLAGS="-sEXPORTED_RUNTIME_METHODS=getTempRet0,setTempRet0,addFunction,removeFunction,TTY,FS,ccall,cwrap -sEXIT_RUNTIME=1"
+# GPU: virglrenderer (guest/virgl-wasm/build.sh) over Emscripten's WebGL2 layer
+VIRGL="${VIRGL:-1}"
+if [ "$VIRGL" = 1 ]; then
+  [ -f "$ROOT/.build/virgl-wasm/out/libvirglrenderer.a" ] || { echo "build virglrenderer first: bash guest/virgl-wasm/build.sh"; exit 1; }
+  mkdir -p "$ROOT/.build/virgl-wasm/pc" "$ROOT/.build/virgl-wasm/inc"
+  cp "$ROOT/.build/virgl-wasm/src/virglrenderer-1.0.0/src/virglrenderer.h" "$ROOT/.build/virgl-wasm/inc/"
+  cat > "$ROOT/.build/virgl-wasm/pc/virglrenderer.pc" <<EOF
+Name: virglrenderer
+Description: virglrenderer for WebAssembly
+Version: 1.0.0
+Libs: -L/virgl/out -lvirglrenderer
+Cflags: -I/virgl/inc
+EOF
+  cat > "$ROOT/.build/virgl-wasm/pc/epoxy.pc" <<EOF
+Name: epoxy
+Description: epoxy shim over Emscripten GLES3
+Version: 1.5.10
+epoxy_has_egl=1
+Libs:
+Cflags: -I/virglsrc/shim -I/virgl/shim-gen
+EOF
+  LDFLAGS="$LDFLAGS -Wl,--error-limit=0 -sFULL_ES3=1 -sMAX_WEBGL_VERSION=2 -sMIN_WEBGL_VERSION=2"
+  GPU_CONFIG="--enable-virglrenderer --enable-opengl"
+  PKGP="/virgl/pc:/build/target/lib/pkgconfig"
+else
+  GPU_CONFIG=""; PKGP="/build/target/lib/pkgconfig"
+fi
 
 if [ ! -f "$OBJ/build.ninja" ] || [ "${1:-}" = "--reconfigure" ] || ! grep -q -- "TOTAL_MEMORY=$MEM" "$OBJ/config-meson.cross" 2>/dev/null; then
-  docker exec "$NAME" sh -c "cd /obj && export PKG_CONFIG_PATH=/build/target/lib/pkgconfig && \
+  docker exec "$NAME" sh -c "cd /obj && export PKG_CONFIG_PATH=$PKGP EM_PKG_CONFIG_PATH=$PKGP && \
     emconfigure /qemu/configure --static --target-list=aarch64-softmmu --cpu=wasm32 --cross-prefix= \
-      --without-default-features --enable-system --with-coroutine=fiber --enable-virtfs --enable-pixman \
+      --without-default-features --enable-system --with-coroutine=fiber --enable-virtfs --enable-pixman $GPU_CONFIG \
       --extra-cflags='$CFLAGS' --extra-cxxflags='$CFLAGS' --extra-ldflags='$LDFLAGS'"
 fi
-docker exec "$NAME" sh -c "cd /obj && export PKG_CONFIG_PATH=/build/target/lib/pkgconfig && emmake make -j$(nproc) qemu-system-aarch64"
+docker exec "$NAME" sh -c "cd /obj && export PKG_CONFIG_PATH=$PKGP && emmake make -j$(nproc) qemu-system-aarch64"
 docker exec "$NAME" sh -c "cd /obj && cp qemu-system-aarch64 out/out.js && cp qemu-system-aarch64.wasm out/ && (cp qemu-system-aarch64.worker.js out/ 2>/dev/null || true)"
 # libffi's JS glue uses signed shifts on pointers: breaks once the heap passes 2 GB.
 docker exec "$NAME" sh -c "chmod -R a+rw /obj/out"

@@ -10,7 +10,7 @@ docker run --rm -v "$ROOT":/w -w /w buildqemu bash -lc '
   set -u
   S='"$SRC"'; O=/w/.build/virgl-wasm/obj; mkdir -p $O /w/.build/virgl-wasm/out
   mkdir -p /w/.build/virgl-wasm/gen && (cd $S/src/gallium/auxiliary/util && python3 -B u_format_table.py u_format.csv > /w/.build/virgl-wasm/gen/u_format_table.c)
-  FILES=$(echo /w/.build/virgl-wasm/gen/u_format_table.c /w/guest/virgl-wasm/glshim.c; ls $S/src/*.c | grep -vE "winsys_(egl|gbm|glx)|virgl_video|vrend_video|mman_win32"; \
+  FILES=$(echo /w/.build/virgl-wasm/gen/u_format_table.c /w/guest/virgl-wasm/glshim.c /w/.build/virgl-wasm/shim-gen/gl_stubs.c; ls $S/src/*.c | grep -vE "winsys_(egl|gbm|glx)|virgl_video|vrend_video|mman_win32"; \
           find $S/src/gallium/auxiliary $S/src/mesa -name "*.c")
   INC="-I/w/guest/virgl-wasm -I/w/guest/virgl-wasm/shim -I/w/.build/virgl-wasm/shim-gen -I$S -I$S/src -I$S/src/gallium/include -I$S/src/gallium/auxiliary -I$S/src/gallium/auxiliary/util -I$S/src/mesa -I$S/src/mesa/compat -I$S/src/mesa/pipe -I$S/src/mesa/util -I$S/src/venus -I$S/src/drm"
   CF="-DHAVE_CONFIG_H=1 -D__linux__=1 -O2 -fPIC -pthread -matomics -mbulk-memory -imacros /w/guest/virgl-wasm/config.h -Wno-everything $INC"
