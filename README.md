@@ -55,6 +55,37 @@ approach.
   isolation (`COOP`/`COEP` headers → `SharedArrayBuffer`). Some mobile browsers
   will run out of memory.
 
+## Measured speed (Chrome, desktop, this repo's test image)
+
+| What | Time |
+|---|---|
+| Android restored and on screen | 6–20 s |
+| Install an APK (2.7 MB) | about 70 s (was about 11 min) |
+| First screen of a newly installed app | 2.5–3.5 min |
+
+The last row is the weak spot: the first time an app draws, SwiftShader compiles
+its shaders on the emulated CPU. See [`docs/07-status.md`](docs/07-status.md).
+
+## Sharing a demo
+
+`/?apk=https://example.com/app.apk` powers the device on and installs that app.
+The APK's server must allow cross-origin downloads (or serve it from the same
+origin, e.g. `/?apk=/apks/app.apk`).
+
+## Testing APKs
+
+```
+python3 scripts/unchunk.py .build/android-web/disk-<id> .build/apk-tests/disk.ext4
+python3 scripts/apk-test.py [apks/*.apk]      # native: install, open, screenshot
+bash scripts/apk-bench.sh NAME --setprop k=v  # compare guest settings
+python3 -m unittest discover -s scripts/tests # harness logic
+node --test web/tests/*.test.ts               # web logic (Node 22+)
+```
+
+`apk-test.py` restores the served snapshot on the native build of the engine,
+reuses one boot for every APK, and reports PASS / BLANK / CRASH per app in
+`.build/apk-tests/report.md`. It does not measure browser speed.
+
 ## Project layout
 
 | Path        | What                                                           |
