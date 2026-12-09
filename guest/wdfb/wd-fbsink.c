@@ -19,6 +19,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/fb.h>
+#include <drm/drm.h>
+#include <drm/virtgpu_drm.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -189,6 +191,56 @@ static int connect_hwc(void)
     }
 }
 
+/*
+ * GPU mode (androidboot.redroid_gpu_mode=host, virtio-gpu with virgl): the
+ * frame is a virgl resource that lives on the host GPU. hwcomposer sends a
+ * libdrm gralloc_handle (magic 0x60585350) with width/height/stride and the
+ * buffer's dmabuf. We import it into the render node, ask virtio-gpu to copy
+ * the texture into guest memory (TRANSFER_FROM_HOST), wait, and read it through
+ * the dmabuf mmap like any other buffer.
+ */
+#define GBM_HANDLE_MAGIC 0x60585350u
+
+struct gbm_frame { uint32_t w, h, format, stride; };
+
+static int drm_fd = -1;
+
+static int gbm_frame_parse(const uint8_t *buf, ssize_t len, struct gbm_frame *f)
+{
+    const uint32_t *w = (const uint32_t *)buf;
+    if (len < 44 || w[4] != GBM_HANDLE_MAGIC) return 0;
+    f->w = w[6]; f->h = w[7]; f->format = w[8]; f->stride = w[10];
+    return f->w && f->h && f->stride >= f->w * 4;
+}
+
+static struct { uint32_t handle; void *ptr; size_t size; } maps[8];
+
+/* Copy a GPU frame to the CPU; returns a readable pointer or NULL. */
+static const uint8_t *gpu_frame_read(int dmabuf, const struct gbm_frame *f)
+{
+    struct drm_prime_handle ph = { .fd = dmabuf };
+    size_t size = (size_t)f->stride * f->h;
+    if (drm_fd < 0) drm_fd = open("/dev/dri/renderD128", O_RDWR | O_CLOEXEC);
+    if (drm_fd < 0) { klog("open renderD128: %s", strerror(errno)); return NULL; }
+    if (ioctl(drm_fd, DRM_IOCTL_PRIME_FD_TO_HANDLE, &ph)) { klog("prime import: %s", strerror(errno)); return NULL; }
+    struct drm_virtgpu_3d_transfer_from_host xfer = {
+        /* stride must stay 0 for non-blob resources: the kernel rejects it (EINVAL) */
+        .bo_handle = ph.handle, .box = { 0, 0, 0, f->w, f->h, 1 },
+    };
+    if (ioctl(drm_fd, DRM_IOCTL_VIRTGPU_TRANSFER_FROM_HOST, &xfer)) { klog("transfer: %s", strerror(errno)); return NULL; }
+    struct drm_virtgpu_3d_wait wait = { .handle = ph.handle };
+    if (ioctl(drm_fd, DRM_IOCTL_VIRTGPU_WAIT, &wait)) { klog("wait: %s", strerror(errno)); return NULL; }
+    for (unsigned i = 0; i < 8; i++)
+        if (maps[i].ptr && maps[i].handle == ph.handle && maps[i].size == size) return maps[i].ptr;
+    void *p = mmap(NULL, size, PROT_READ, MAP_SHARED, dmabuf, 0);
+    if (p == MAP_FAILED) { klog("dmabuf mmap: %s", strerror(errno)); return NULL; }
+    static unsigned next;
+    unsigned slot = next++ % 8;
+    if (maps[slot].ptr) munmap(maps[slot].ptr, maps[slot].size);
+    maps[slot].handle = ph.handle; maps[slot].ptr = p; maps[slot].size = size;
+    return p;
+}
+
 static uint32_t disp_w, disp_h;
 
 static void read_geometry(void)
@@ -249,7 +301,19 @@ int main(void)
                 hsize = ((uint32_t *)buf)[6];
                 hoff = ((uint32_t *)buf)[7];
             }
-            if (nfds > 0 && hsize) {
+            struct gbm_frame gf;
+            if (nfds > 0 && gbm_frame_parse(buf, r, &gf)) {
+                const uint8_t *src = gpu_frame_read(fds[0], &gf);
+                if (src) {
+                    struct gralloc_handle g = { .width = gf.w, .height = gf.h, .format = gf.format, .stride = gf.stride };
+                    int d = gf.stride == gf.w * 4 ? blit_rows_raw(src, gf.w, gf.h) : -1;
+                    if (d < 0) blit(src, &g);
+                    if (frames < 3) klog("gpu frame %lu: %ux%u stride %u, %d dirty rows", frames, gf.w, gf.h, gf.stride, d);
+                }
+                send_fence(s);
+                if (++frames % 50 == 0)
+                    klog("%lu frames (%.1f fps)", frames, frames / (double)(time(NULL) - t0 + 1));
+            } else if (nfds > 0 && hsize) {
                 struct gralloc_handle g = { .width = disp_w, .height = disp_h, .format = 1, .stride = disp_w * 4 };
                 if ((uint64_t)g.stride * g.height <= hsize) {
                     void *p = mmap(NULL, hsize, PROT_READ, MAP_SHARED, fds[0], 0);

@@ -62,3 +62,8 @@ on property:init.svc.logd=running
 
 on post-fs-data
     start wd_shell
+
+# GPU mode (virtio-gpu + virgl): draw through GLES (Mesa/virgl). The Vulkan path of
+# the default image is SwiftShader's and fails here (no usable Vulkan driver).
+on early-init && property:ro.boot.redroid_gpu_mode=host
+    setprop debug.hwui.renderer skiagl
