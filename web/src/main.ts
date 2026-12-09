@@ -181,6 +181,15 @@ app.innerHTML = `<nav class="sitenav">
     <ul class="compat__list">${compat.map((a) => `<li><b>${a.name}</b><span>${a.kind}</span></li>`).join("")}</ul>
   </section>
 
+  <section class="wrap faq" id="faq">
+    <h2 class="section-title">Questions</h2>
+    <details><summary>Is my APK uploaded anywhere?</summary><p>No. The page has no backend: the emulator, Android and your APK all stay in this browser tab. Close the tab and they are gone.</p></details>
+    <details><summary>Which APKs work?</summary><p>Apps built for 64-bit ARM (<code>arm64-v8a</code>) or written only in Java/Kotlin, that do not need Google Play Services. Eight open-source and sample apps pass our automated install-and-open test.</p></details>
+    <details><summary>Why is a new app slow to show its first screen?</summary><p>Android draws with software rendering on an emulated processor. The first time an app draws, its graphics programs are compiled on that processor, which takes a few minutes. The install itself takes about a minute.</p></details>
+    <details><summary>Can I share a live demo of my app?</summary><p>Yes: link to <code>/?apk=https://your-host/app.apk</code>. Visitors press Power on and the app installs itself.</p></details>
+    <details><summary>Which browsers and computers?</summary><p>A desktop Chrome, Edge or Firefox with at least 4 GB of free memory. Phones and tablets are not supported.</p></details>
+  </section>
+
   <section class="wrap limits" id="limits">
     <h2>Honest limits</h2>
     <ul>

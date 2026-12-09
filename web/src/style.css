@@ -375,3 +375,8 @@ code { font: 0.92em var(--mono); background: rgba(255,255,255,.06); padding: 1px
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
   .hero__phone { transform: none; }
 }
+
+.faq { padding-top: 8px; padding-bottom: 20px; }
+.faq details { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); margin-bottom: 8px; padding: 12px 16px; }
+.faq summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.faq p { margin: 10px 0 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
