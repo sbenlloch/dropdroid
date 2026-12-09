@@ -45,3 +45,17 @@ has lost its contexts and textures. So a GPU-backed Android cannot be restored f
 current snapshot; the graphics stack (SurfaceFlinger, zygote) has to start after the
 restore. How long that takes in the browser decides whether GPU mode can be the default
 or only an opt-in mode (measured in `docs/07-status.md` once available).
+
+## Browser status (2026-12-09)
+
+- virglrenderer 1.0.0 builds for wasm (`guest/virgl-wasm/build.sh`; shim headers are
+  generated from the desktop GL headers, 110 GL functions WebGL2 lacks are logging stubs).
+- The engine links it (`scripts/build-wasm-android.sh`, patch `engine/patches/0010`):
+  `virtio-gpu-gl-pci` works with one OffscreenCanvas WebGL2 context created in the engine
+  thread. Chrome page: `?gpu=1` (serves `/engine-gpu`, cold boot, `host` GPU mode).
+- Verified in Chrome: the guest kernel reports `features: +virgl`, two capsets and
+  `Initialized virtio_gpu`, and userspace loads Mesa.
+- Cold boot of the current image in the browser takes ~10 min (SurfaceFlinger "Boot is
+  finished" at 605 s), which is what restarting the graphics stack after a restore would
+  cost.
+- The GPU engine runs out of heap at 2000 MB of guest RAM (1700 works); GPU mode uses 1800.
