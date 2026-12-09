@@ -483,3 +483,18 @@ raises the limit to about 69 s, and `apply-overlay.sh` applies it.
   The individual effect of each on browser speed was not measured.
 - Open: first frame of a newly installed app took 4-5 min in Chrome (before
   skiavk). RenderThread (SwiftShader) is where the time goes.
+
+### Resources and the first frame (2026-12-09)
+
+- Host: 20 threads, 31 GB. Engine: 4 vCPU threads (MTTCG) + 1 more worker, each
+  at 57-72% CPU while an app opens; the guest has ~1.4 of 1.9 GB used, 0 swap.
+  More RAM or vCPUs are not what limits it; the engine runs at ~1/4 of native
+  single-thread speed (lat-test: 212 vs 822 M iter/s).
+- Tried and rejected: keeping idle vCPUs busy with nice-19 loops made cross-thread
+  wake-ups worse (futex ping-pong 233 -> 718 us); skipping LLVM's IR passes in
+  SwiftShader (3m06 vs 3m18, noise); Subzero backend (no AArch64 support).
+- Kept: SwiftShader JIT codegen level None (patch-swiftshader.py): gallery first
+  frame 2m41 -> 2m16 in Chrome (one run each). Cold start stays 4-11 s natively.
+- Open levers: compile wasm TBs on a spare thread (up to ~13% of vCPU time was
+  spent compiling), cut per-TB dispatch cost (no direct block chaining in the
+  wasm backend), Memory64 only if more than ~2 GB of guest RAM is ever needed.
