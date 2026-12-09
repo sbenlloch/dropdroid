@@ -223,7 +223,7 @@ for (const p of DEVICE_PROFILES) {
   const o = document.createElement("option");
   o.value = p.id;
   const fast = instant && pickGeometry(androidGeometry(p), instant) === instant;
-  o.textContent = p.name + (fast ? "  ⚡ instant" : "");
+  o.textContent = p.name + (fast ? "  ⚡ instant" : instant ? "  · cold boot (slow)" : "");
   deviceSel.appendChild(o);
 }
 
