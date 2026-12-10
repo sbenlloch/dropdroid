@@ -26,7 +26,7 @@ rm -rf "$R/vendor/etc/webdroid/apk"; mkdir -p "$R/vendor/etc/webdroid/apk"
 if [ -f /and/stage.apk ]; then mv /and/stage.apk "$R/vendor/etc/webdroid/apk/app.apk"; echo "apk staged"; fi
 python3 "$(dirname "$0")/patch-surfaceflinger.py" "$R/system/bin/surfaceflinger"
 python3 "$(dirname "$0")/patch-hwui.py" "$R/system/lib64/libhwui.so"
-if [ "${WD_SOFTWARE_RENDER:-1}" = 1 ]; then
+if [ "${WD_SOFTWARE_RENDER:-0}" = 1 ]; then
   python3 "$(dirname "$0")/patch-framework.py" "$R/system/framework/arm64/boot-framework.oat"
 fi
 echo "overlay applied"
