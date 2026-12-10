@@ -511,3 +511,20 @@ raises the limit to about 69 s, and `apply-overlay.sh` applies it.
   the same pipeline (new rootfs + snapshot; kernel already has binder); (3) Memory64
   only if more than ~2 GB of guest RAM is needed; (4) WebGPU/virgl for hardware
   rendering: weeks, no guarantee.
+
+### 2026-12-10 — where the browser's first-app-open time goes
+
+Native cold start of a new app is only 7-10 s (hardware); the browser's 2.5-3.5 min
+is wasm-specific. Findings:
+- SwiftShader HWUI shader disk cache is never populated (code_cache empty; wiping it
+  changes nothing: 7.2 s either way). Sharing/pre-warming it is a dead end.
+- Disabling the app ThreadedRenderer (patch-framework.py) draws classic-View apps in
+  software (termux, gallery, markor, shadereditor: 2.5-6.6 s native) but BLANKS Jetpack
+  Compose apps (a sample app, cpuinfo, F-Droid): opt-in only (WD_SOFTWARE_RENDER=1).
+- So the browser cost is the wasm engine translating+compiling the large amount of
+  guest code a fresh app first touches (ART JIT/interpret + framework + SwiftShader),
+  none of which the snapshot exercised. jitStats during a browser open: ~65 s counted
+  as "ms compiling", compiled-TB count climbing past 900k.
+- Next lever to test (browser only): verify-install + ART JIT **off** (pure interpreter)
+  may open faster than JIT on, because the interpreter is already-compiled wasm whereas
+  the JIT emits new ARM code that needs fresh wasm compilation.
