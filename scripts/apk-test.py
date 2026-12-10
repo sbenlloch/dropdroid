@@ -174,6 +174,11 @@ def total_time(am_output):
     return int(m.group(1)) if m else None
 
 
+def wait_time(am_output):
+    m = re.search(r"WaitTime:\s*(\d+)", am_output)
+    return int(m.group(1)) if m else None
+
+
 def geometry(disk_json):
     """Resolution the snapshot was saved with (restoring requires it)."""
     state = json.loads(disk_json)["state"]
@@ -187,10 +192,12 @@ def is_blank(image):
     return all(low == high for low, high in area.getextrema())
 
 
-def classify(frames, foreground, crash):
-    if re.search(r"FATAL|ANR in|died", crash):
+FATAL_RE = r"FATAL EXCEPTION|Fatal signal|ANR in | has died"
+
+def classify(drew, foreground, crash):
+    if re.search(FATAL_RE, crash):
         return "CRASH"
-    if frames <= 0:
+    if not drew:
         return "NO-FRAME"
     return "PASS" if foreground else "DREW"
 
@@ -279,6 +286,7 @@ def test_apk(sh, data_path, qmp, apk, outdir):
     tl = time.time()
     started = sh.exec(f"am start -W -n {act} 2>&1", timeout=300)[1]
     r["cold_start_ms"] = total_time(started)
+    r["wait_ms"] = wait_time(started)
 
     # poll gfxinfo until the app draws a frame (time-to-first-frame)
     frames, ttf = 0, None
@@ -302,24 +310,26 @@ def test_apk(sh, data_path, qmp, apk, outdir):
     resumed = sh.exec("dumpsys activity activities | grep -m1 mResumedActivity")[1].strip()
     r["foreground"] = pkg in resumed
 
+    # only this app's fatal records (F-level), not other processes' warnings
     crash = sh.exec(
-        f"logcat -d -b crash -t 200 2>/dev/null | grep -iE 'FATAL|{re.escape(pkg)}' | head -8")[1].strip()
+        f"logcat -d -b crash -t 300 2>/dev/null | grep -E ' F ' | grep -iE '{re.escape(pkg)}|FATAL|Fatal signal' | head -8")[1].strip()
     fatal = sh.exec(
-        "logcat -d -b main -t 400 2>/dev/null | grep -m3 -iE 'FATAL EXCEPTION|ANR in|died'")[1].strip()
+        f"logcat -d -b main -t 500 2>/dev/null | grep -m3 -iE 'FATAL EXCEPTION.*{re.escape(pkg)}|ANR in {re.escape(pkg)}|Process {re.escape(pkg)} .*has died'")[1].strip()
     r["crash"] = (crash + ("\n" + fatal if fatal else "")).strip()[:1000]
 
+    drew = frames > 0
     ppm = os.path.join(outdir, "frame.ppm")
     if qmp and screendump(qmp, ppm):
-        r["screenshot"] = os.path.relpath(ppm_to_png(ppm, os.path.join(outdir, "frame.png")), ROOT)
+        png = ppm_to_png(ppm, os.path.join(outdir, "frame.png"))
+        r["screenshot"] = os.path.relpath(png, ROOT)
+        from PIL import Image
+        drew = not is_blank(Image.open(png))  # ground truth: the composited screen
 
     with open(os.path.join(outdir, "logcat.txt"), "w") as f:
         f.write(sh.exec("logcat -d -b main -t 1500 2>/dev/null")[1])
 
-    r["result"] = classify(frames, r["foreground"], r["crash"])
-    if r["result"] == "PASS" and r.get("screenshot"):
-        from PIL import Image
-        if is_blank(Image.open(os.path.join(ROOT, r["screenshot"]))):
-            r["result"] = "BLANK"
+    r["drew"] = drew
+    r["result"] = classify(drew, r["foreground"], r["crash"])
     r["total_s"] = round(time.time() - t0, 1)
     return r
 

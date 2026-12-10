@@ -25,18 +25,18 @@ class TotalTimeTest(unittest.TestCase):
 
 
 class ClassifyTest(unittest.TestCase):
-    def test_foreground_with_frames_passes(self):
-        self.assertEqual(apk_test.classify(3, True, ""), "PASS")
+    def test_foreground_that_drew_passes(self):
+        self.assertEqual(apk_test.classify(True, True, ""), "PASS")
 
-    def test_frames_in_background(self):
-        self.assertEqual(apk_test.classify(3, False, ""), "DREW")
+    def test_drew_in_background(self):
+        self.assertEqual(apk_test.classify(True, False, ""), "DREW")
 
-    def test_crash_wins_over_frames(self):
+    def test_crash_wins_over_drawing(self):
         crash = "E AndroidRuntime: FATAL EXCEPTION: main"
-        self.assertEqual(apk_test.classify(3, True, crash), "CRASH")
+        self.assertEqual(apk_test.classify(True, True, crash), "CRASH")
 
     def test_no_frame(self):
-        self.assertEqual(apk_test.classify(0, True, ""), "NO-FRAME")
+        self.assertEqual(apk_test.classify(False, True, ""), "NO-FRAME")
 
 
 if __name__ == "__main__":
@@ -73,3 +73,16 @@ class ChannelOrderTest(unittest.TestCase):
         dumped = Image.new("RGB", (1, 1), (210, 118, 25))
         fixed = apk_test.swap_red_blue(dumped)
         self.assertEqual(fixed.getpixel((0, 0)), (25, 118, 210))
+
+
+class CrashDetectionTest(unittest.TestCase):
+    def test_benign_binderdied_is_not_a_crash(self):
+        log = "W BinderNative: StartingWindowController ... binderDied"
+        self.assertEqual(apk_test.classify(True, True, log), "PASS")
+
+    def test_real_fatal_exception_is_a_crash(self):
+        log = "E AndroidRuntime: FATAL EXCEPTION: main"
+        self.assertEqual(apk_test.classify(True, True, log), "CRASH")
+
+    def test_wait_time_parsed(self):
+        self.assertEqual(apk_test.wait_time("WaitTime: 2490\nComplete"), 2490)

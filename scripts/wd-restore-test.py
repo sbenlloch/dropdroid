@@ -20,7 +20,8 @@ args = [a.replace("null,id=wdpipe0", f"file,id=wdpipe0,path={out}/hvc0.txt")
                   else f"file,id=wdpipe1,path={out}/hvc1.txt") for a in args]
 cold = "--cold" in sys.argv
 if not cold:
-    args += ["-incoming", f"file:wdstate:{state}"]
+    # -snapshot: the restored RAM only matches the pristine disk
+    args += ["-incoming", f"file:wdstate:{state}", "-snapshot"]
 t0 = time.time()
 p = subprocess.Popen(args)
 q = snap.QMP(qmp)

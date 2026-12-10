@@ -6,6 +6,8 @@
 #   - (re)stages /and/stage.apk as the boot-time app, if present
 #   - lengthens SurfaceFlinger's 2 s GPU-fence timeout (patch-surfaceflinger.py)
 #   - lets HWUI draw straight to Vulkan on SwiftShader (patch-hwui.py)
+#   - draws app windows in software, no shader compilation (patch-framework.py;
+#     WD_SOFTWARE_RENDER=0 keeps hardware rendering for the ?gpu= image)
 set -e
 R="${1:-/and/rrfs}"
 cp -r --no-preserve=ownership,mode /overlay/. "$R/"
@@ -24,4 +26,7 @@ rm -rf "$R/vendor/etc/webdroid/apk"; mkdir -p "$R/vendor/etc/webdroid/apk"
 if [ -f /and/stage.apk ]; then mv /and/stage.apk "$R/vendor/etc/webdroid/apk/app.apk"; echo "apk staged"; fi
 python3 "$(dirname "$0")/patch-surfaceflinger.py" "$R/system/bin/surfaceflinger"
 python3 "$(dirname "$0")/patch-hwui.py" "$R/system/lib64/libhwui.so"
+if [ "${WD_SOFTWARE_RENDER:-1}" = 1 ]; then
+  python3 "$(dirname "$0")/patch-framework.py" "$R/system/framework/arm64/boot-framework.oat"
+fi
 echo "overlay applied"
