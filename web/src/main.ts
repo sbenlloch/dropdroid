@@ -401,7 +401,24 @@ async function boot(): Promise<void> {
     bootBtn.disabled = false;
   }
 }
-bootBtn.addEventListener("click", boot);
+function powerOff(): void {
+  if (!booted) return;
+  try { engine.dispose(); } catch { /* ignore */ }
+  booted = false;
+  bootRetried = false;
+  (window as any).Module = undefined;
+  frame.showOverlay("Powered off");
+  setStatus("Powered off — memory released. Press Power on to restore.", "idle");
+  bootBtn.disabled = false;
+  bootBtn.innerHTML = `${ic.power}<span>Power on</span>`;
+  bootBtn.className = "btn btn--primary";
+  $("meters").hidden = true;
+}
+
+bootBtn.addEventListener("click", () => (booted ? powerOff() : boot()));
+// Free the ~4 GB engine memory when the tab is hidden/closed/reloaded, so the
+// next load can allocate it again instead of failing with "could not allocate".
+window.addEventListener("pagehide", () => { try { engine.dispose(); } catch { /* ignore */ } });
 welcome.querySelector("#welcomeBoot")!.addEventListener("click", boot);
 for (const id of ["ctaTop", "ctaNav"]) $(id).addEventListener("click", (e) => {
   e.preventDefault();

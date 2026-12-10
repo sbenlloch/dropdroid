@@ -516,12 +516,33 @@ export class QemuEngine implements GuestEngine {
     return this.presenter ? this.presenter.screenshot() : Promise.resolve(null);
   }
 
+  private disposed = false;
+
+  /**
+   * Release everything, above all the ~4 GB WebAssembly.Memory. Emscripten keeps
+   * that memory alive through the pthread workers (each holds the shared buffer)
+   * and the global `Module`; nulling our own reference is not enough. So we
+   * terminate every engine worker (PThread.terminateAllThreads kills the proxied
+   * main loop and the vCPU threads) and drop the global, letting the browser
+   * reclaim the buffer. Safe to call more than once; used on power-off and on
+   * page hide so a reload starts with the memory free instead of failing to
+   * allocate.
+   */
   dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     this.presenter?.stop();
-    this.cleanup.forEach((f) => f());
+    this.presenter = null;
+    this.cleanup.forEach((f) => { try { f(); } catch { /* ignore */ } });
     this.cleanup = [];
-    // The emscripten runtime has no clean teardown mid-run; a reload resets it.
+    this.shell = null;
+    const M = this.module;
     this.module = null;
+    if (M) {
+      try { M.PThread?.terminateAllThreads?.(); } catch { /* ignore */ }
+    }
+    const w = window as any;
+    if (w.Module === M) { try { delete w.Module; } catch { w.Module = undefined; } }
     this.canvas = null;
   }
 }
