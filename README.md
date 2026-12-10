@@ -1,141 +1,143 @@
-# WebDroid — run ARM Android APKs in your browser
+<div align="center">
 
-> **Status: real Android 12 (ARM64) runs in the browser, with a real app.**
-> The page restores an Android that was already running, with the app open
-> ("instant-on", our own technique). The app is on screen about 10 s after
-> pressing Boot, instead of a 30-minute cold boot under emulation. Touch, live
-> logcat and a root shell all work. This is a research-grade project: the UI
-> responds about 20× slower than a phone. Read ["Honest limits"](#honest-limits)
-> before expecting it to run your favorite app.
+# WebDroid
 
-WebDroid is a **100% static web app** (no backend, all compute in the browser)
-that aims to let you **drag & drop an APK and run it for real** on an emulated
-**ARM (AArch64) Android**, inside a chosen **device frame** (Pixel-class phone,
-tablet, …) with correct screen size, DPI, bezel skin, and portrait/landscape.
+**Run real ARM Android apps in a browser tab — no install, no backend, no account.**
 
-Everything runs client-side: the emulator is **QEMU compiled to WebAssembly**,
-and the guest is a **real ARM Android** image. Because the guest is ARM-native,
-ARM APKs run **without** any proprietary translation layer.
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Engine: GPLv2](https://img.shields.io/badge/engine-QEMU%20GPLv2-8a2be2.svg)](THIRD_PARTY.md)
+[![Platform](https://img.shields.io/badge/platform-WebAssembly-654ff0.svg)](#how-it-works)
+[![Guest](https://img.shields.io/badge/guest-Android%2012%20(ARM64)-3ddc84.svg)](#how-it-works)
+[![Frontend](https://img.shields.io/badge/frontend-TypeScript%20%2B%20Vite-3178c6.svg)](web/)
+[![Status](https://img.shields.io/badge/status-research%20preview-orange.svg)](#honest-limits)
+
+</div>
+
+WebDroid is a **100% static web app** — all compute runs in the browser — that boots a
+real **ARM (AArch64) Android** inside a chosen device frame and lets you **drop an APK
+and run it for real**. The emulator is **QEMU compiled to WebAssembly**; the guest is a
+real ARM Android image, so ARM apps run **natively, without any x86 translation layer**.
+
+There is no server. The emulator, the Android system and your APK all live in the tab —
+close it and everything is gone.
 
 ## Why this is hard (the honest version)
 
-An APK is **not** a self-contained program. It is Dalvik/ART bytecode that needs
-the **entire Android framework** (ART runtime, `system_server`, SurfaceFlinger,
-Binder) plus, usually, native ARM `.so` libraries. So "run just the APK, not a
-whole system" is physically impossible — **to run the APK for real you must boot
-a real Android.** WebDroid does exactly that, in the browser, and makes the
-install *feel* like dropping an app onto a phone.
+An APK is not a self-contained program: it is Dalvik/ART bytecode that needs the **whole
+Android framework** (ART, `system_server`, SurfaceFlinger, Binder) plus native ARM
+libraries. "Run just the APK" is impossible — to run it for real you must boot a real
+Android. WebDroid does exactly that, in the browser, and makes it *feel* like dropping an
+app onto a phone.
+
+The trick that makes it usable is **instant-on**: instead of a ~30-minute cold boot under
+emulation, the page restores an Android that was already booted (and with an app open),
+streamed as compressed, content-addressed static chunks. A running phone is back in
+seconds.
 
 ## How it works
 
 ```
-Browser tab (static site)
- ├─ Frontend (TypeScript + Vite): device dropdown, skin, orientation, APK drop zone
- └─ Engine (WebAssembly): qemu-system-aarch64.wasm  →  boots ARM Android
-         • display  : virtio-gpu → <canvas> (WebGL/WebGPU)
-         • input    : pointer/keyboard → virtio-input
-         • APK drop : file → shared virtio-9p/blk → `pm install`
-         • storage  : IndexedDB-backed disk overlay (installs persist)
+Browser tab (static files, cross-origin isolated)
+ ├─ Frontend  (TypeScript + Vite): device frame, orientation, APK drop, dev panes
+ └─ Engine    (WebAssembly): qemu-system-aarch64  →  boots ARM Android 12 (redroid)
+      • display : virtio-gpu → wasmfb backend → <canvas> (shared-memory framebuffer)
+      • input   : pointer/keyboard → virtio-input ring
+      • disk    : multi-GB ext4 streamed on demand over HTTP range (wdchunk)
+      • restore : a pre-booted VM snapshot, restored from static chunks (instant-on)
+      • APK     : parsed in the page → raw virtio-serial port → pm install → launch
 ```
 
-See [`docs/01-architecture.md`](docs/01-architecture.md) for the full design and
-[`docs/00-feasibility.md`](docs/00-feasibility.md) for the research behind the
-approach.
+Full design in [`docs/01-architecture.md`](docs/01-architecture.md); the research behind
+the approach in [`docs/00-feasibility.md`](docs/00-feasibility.md); current state and
+measurements in [`docs/07-status.md`](docs/07-status.md).
 
-## Honest limits
-
-- **Not every APK runs.** Apps that hard-depend on Google Play Services /
-  SafetyNet / specific hardware will fail. We deliberately do **not** ship GMS.
-- **It's slow.** Full-system emulation in a single browser thread: boot takes
-  seconds-to-minutes and the UI can lag. Newest-Android (Pixel-9-era) at usable
-  speed is a **stretch goal and may not be reachable**.
-- **"Pixel 9 exactly"** means the correct *screen geometry + bezel skin*. The
-  Android version actually booting underneath may lag what a real Pixel ships.
-- **Browser requirements:** modern browser with WASM threads and cross-origin
-  isolation (`COOP`/`COEP` headers → `SharedArrayBuffer`). Some mobile browsers
-  will run out of memory.
-
-## Measured speed (Chrome, desktop, this repo's test image)
+## Measured speed (desktop Chrome)
 
 | What | Time |
 |---|---|
 | Android restored and on screen | 6–20 s |
-| Install an APK (2.7 MB) | about 70 s (was about 11 min) |
-| First screen of a newly installed app | 2.5–3.5 min |
+| Install a small APK | ~70 s |
+| First screen of a freshly installed app | 2.5–3.5 min |
+| Interacting with an already-open app | sluggish (tap→frame ~seconds) |
 
-The last row is the weak spot: the first time an app draws, SwiftShader compiles
-its shaders on the emulated CPU. See [`docs/07-status.md`](docs/07-status.md).
+Full-system emulation in WebAssembly runs several times slower than native, and the UI is
+drawn by the CPU (SwiftShader). WebDroid is a **research preview**: pre-loaded apps feel
+instant; a freshly dropped APK takes real time the first time it draws. See
+[Honest limits](#honest-limits).
 
-## Sharing a demo
+## Honest limits
 
-`/?apk=https://example.com/app.apk` powers the device on and installs that app.
-The APK's server must allow cross-origin downloads (or serve it from the same
-origin, e.g. `/?apk=/apks/app.apk`).
+- **Not every APK runs.** Apps that hard-depend on Google Play Services / SafetyNet fail —
+  no GMS is shipped, by design.
+- **It is slow.** First render of a new app compiles shaders on the emulated CPU; this
+  takes minutes. Not for games.
+- **Desktop only.** Needs a browser with WASM threads and cross-origin isolation
+  (`COOP`/`COEP` → `SharedArrayBuffer`) and a few GB of free RAM. Phones run out of memory.
+- **Compose vs classic views.** Hardware (SwiftShader) rendering runs every app; an
+  opt-in software-rendering mode is faster but blanks Jetpack Compose apps.
 
-## Testing APKs
-
-```
-python3 scripts/unchunk.py .build/android-web/disk-<id> .build/apk-tests/disk.ext4
-python3 scripts/apk-test.py [apks/*.apk]      # native: install, open, screenshot
-bash scripts/apk-bench.sh NAME --setprop k=v  # compare guest settings
-python3 -m unittest discover -s scripts/tests # harness logic
-node --test web/tests/*.test.ts               # web logic (Node 22+)
-```
-
-`apk-test.py` restores the served snapshot on the native build of the engine,
-reuses one boot for every APK, and reports PASS / BLANK / CRASH per app in
-`.build/apk-tests/report.md`. It does not measure browser speed.
-
-## Project layout
-
-| Path        | What                                                           |
-|-------------|---------------------------------------------------------------|
-| `web/`      | Static frontend (Vite + TypeScript). The product UI.          |
-| `engine/`   | Fork of `ktock/qemu-wasm` (git submodule) + our patches.      |
-| `scripts/`  | Build the WASM engine, prepare/fetch the Android image.       |
-| `docs/`     | Feasibility, architecture, engine build, image, APK install.  |
-
-## Develop
+## Quick start
 
 ```bash
 cd web
 npm install
-npm run dev                 # mock UI only — Vite's dev server can't serve the
-                            #   engine from /public as a module (see below)
-# To run the REAL engine (requires the engine drop in web/public/engine/):
-npm run build && npm run preview   # then open the printed URL, pick a device, Boot
+npm run build && npm run preview   # open the printed URL, pick a device, press Power on
 ```
 
-**Why `preview`, not `dev`, for the real engine:** the WASM engine is a static
-drop under `web/public/engine/` loaded via a runtime `import()`. Vite's *dev*
-server refuses to transform `/public` files as ES modules, so the engine only
-loads from a production build (`preview` serves `/public` statically — which is
-also the real static-hosting path). Without the engine drop, the UI auto-falls
-back to the mock. See [`docs/07-status.md`](docs/07-status.md).
+`npm run dev` serves a **mock** UI only: Vite's dev server can't serve the engine from
+`/public` as a module, so the real engine loads only from a production build (`preview`),
+which is also the real static-hosting path. The engine drop under `web/public/engine/`
+(~20 MB, git-ignored) is built by `scripts/build-wasm-android.sh`; see
+[`docs/02-engine-build.md`](docs/02-engine-build.md).
 
-The engine drop (5 files, ~108 MB) is git-ignored; build it with
-[`scripts/build-wasm-display.sh`](scripts/build-wasm-display.sh) and copy the
-artifacts into `web/public/engine/`.
+### Share a live demo
 
-## Roadmap (gated)
+`/?apk=https://example.com/app.apk` powers the device on and installs that app. The host
+must allow cross-origin downloads, or serve the APK from the same origin.
 
-0. **Scaffold & docs** ✅
-1. **Gate 1:** boot a real AArch64 Linux in-browser (prove the engine) ✅
-2. **Gate 2:** graphical + interactive ARM64 guest in-browser (display + input,
-   the custom `wasmfb` backend — SDL doesn't work under qemu-wasm) ✅ —
-   see [`docs/07-status.md`](docs/07-status.md), [`docs/09-display-blocker.md`](docs/09-display-blocker.md)
-4. **Product:** real engine framed in the device UI (Pixel-class skin, dropdown,
-   orientation, boot console, APK drop zone) ✅
-3. **Android in the browser** ✅ (redroid Android 12, software rendering).
-   - The page shows three panes: kernel log, logcat and a root shell.
-   - **Instant-on**: the page restores a saved VM, streamed as compressed
-     static chunks (see [`docs/10`](docs/10-android-in-browser.md)).
-   - **Build-time APK install**, pre-booted and AOT-compiled ✅.
-   - **Runtime drag-and-drop install + persistence** ⏭ (you are here).
-5. Stretch: newer Android, GPU accel, audio, faster TCG→wasm
+## Testing
+
+```bash
+python3 -m unittest discover -s scripts/tests   # native harness logic
+node --test web/tests/*.test.ts                 # frontend logic (Node 22+)
+
+# end-to-end: install + open each APK on the native build of the engine, screenshot it
+python3 scripts/unchunk.py .build/android-web/disk-<id> .build/apk-tests/disk.ext4
+python3 scripts/apk-test.py apks/*.apk          # PASS / BLANK / CRASH per app
+```
+
+`apk-test.py` restores the served snapshot on the **native** build of the same engine,
+reuses one boot for every APK, and judges "drew" from the screenshot. It validates the
+guest and the install path; it does not measure browser speed.
+
+## Repository layout
+
+| Path | What |
+|---|---|
+| `web/` | Static frontend (Vite + TypeScript) — the product UI and the engine bridge. |
+| `engine/` | Fork of [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm) as a submodule, with our changes as readable patches in `engine/patches/`. |
+| `guest/` | Android guest overlay: kernel config, the `wd-*` helpers, init rules, build-time patches. |
+| `scripts/` | Build the WASM engine, build/snapshot the Android image, the native test harness. |
+| `docs/` | Feasibility, architecture, engine build, image, status and findings. |
+| `apks/` | Local test APKs (git-ignored). |
+
+## Roadmap
+
+- [x] Boot AArch64 Linux in the browser (prove the engine)
+- [x] Graphical, interactive ARM64 guest (`wasmfb` display + input)
+- [x] Product UI: device frames, orientation, dev panes (kernel / logcat / shell)
+- [x] Android 12 in the browser (redroid), instant-on from static chunks
+- [x] Drag-and-drop APK install + launch
+- [ ] Faster first render (GPU via WebGL/virgl is prototyped; see [`docs/08-gpu.md`](docs/08-gpu.md))
+- [ ] Persist installs across sessions
+- [ ] Newer Android, audio
 
 ## Licensing
 
-Original code is MIT (`LICENSE`). The engine (QEMU, GPLv2) and Android images are
-third-party under their own licenses — see [`THIRD_PARTY.md`](THIRD_PARTY.md). We
-never bundle proprietary components (GMS, `libhoudini`).
+Original code (frontend, scripts, guest overlay, docs) is **MIT** — see
+[`LICENSE`](LICENSE). The emulator is a fork of **QEMU (GPLv2)**; those changes are GPLv2
+and kept as patches under `engine/patches/`. Android guest components are Apache 2.0 /
+GPLv2 (kernel). WebDroid never bundles proprietary components (GMS, `libhoudini`). Full
+breakdown and obligations in [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).

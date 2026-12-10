@@ -21,6 +21,11 @@ jobs:
         with:
           node-version: 22
       - run: npm ci || npm install
+      - run: npx tsc --noEmit
+      - run: node --test tests/*.test.ts
+      - name: harness unit tests
+        working-directory: .
+        run: python3 -m unittest discover -s scripts/tests
       - run: npm run build
       - uses: actions/upload-artifact@v4
         with:
