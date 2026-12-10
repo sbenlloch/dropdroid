@@ -328,6 +328,7 @@ async function installShared(url: URL): Promise<void> {
   }
 }
 
+let bootRetried = false;
 async function boot(): Promise<void> {
   if (booted || bootBtn.disabled) return;
   const profile = getProfile(deviceSel.value);
@@ -380,8 +381,23 @@ async function boot(): Promise<void> {
     if (!qemu) { frame.hideOverlay(); bootBtn.disabled = false; }
   } catch (e) {
     if (timer) clearInterval(timer);
+    const msg = (e as Error).message || "";
+    // A fresh reload while a guest was running can fail because the previous
+    // ~4 GB WebAssembly.Memory has not been released yet. Give the browser a
+    // moment to reclaim it and retry once before giving up.
+    if (/allocate memory|out of memory/i.test(msg) && !bootRetried) {
+      bootRetried = true;
+      frame.showOverlay("Freeing memory…");
+      setStatus("Low on memory from a previous run — retrying in a few seconds…", "busy");
+      bootBtn.disabled = false;
+      setTimeout(() => void boot(), 4000);
+      return;
+    }
     frame.showOverlay("Boot failed");
-    setStatus(`Boot failed: ${(e as Error).message}`, "err");
+    const hint = /allocate memory|out of memory/i.test(msg)
+      ? "Out of memory. Close other tabs and reload — the engine needs a few GB free."
+      : msg;
+    setStatus(`Boot failed: ${hint}`, "err");
     bootBtn.disabled = false;
   }
 }
