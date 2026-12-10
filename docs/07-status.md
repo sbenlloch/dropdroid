@@ -528,3 +528,15 @@ is wasm-specific. Findings:
 - Next lever to test (browser only): verify-install + ART JIT **off** (pure interpreter)
   may open faster than JIT on, because the interpreter is already-compiled wasm whereas
   the JIT emits new ARM code that needs fresh wasm compilation.
+
+### 2026-12-10 — interaction fluidity is JIT-threshold bound
+
+An already-open app is sluggish too (tap->screen ~3.6 s). jitStats during a screen
+transition at the default compile threshold (jit=800): ~26M interpreted TB runs vs
+~18M compiled — most of a transition runs INTERPRETED (10-50x slower), because the
+transition's code rarely runs 800 times so it never gets compiled. Idle is fine
+(mostly compiled, cap not hit). Lowering the threshold (?jit=50) flipped it to 53M
+compiled vs 7M interpreted but spent 6.7 s compiling 222k TBs (too aggressive).
+Lever: tune the compile threshold (and cap headroom) for a lower interaction latency;
+find the sweet spot between interpretation cost and compile cost. Measured with the
+wasmfb generation counter as a tap->settled wall-clock probe.
