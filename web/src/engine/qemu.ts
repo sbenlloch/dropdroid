@@ -98,8 +98,8 @@ const QK: Record<string, number> = {
 export const KEY = { back: 144, home: 143, volUp: 137, volDown: 138, power: 129, menu: 7 };
 const RING_CAP = 512;
 /** Defaults for the engine's TB->wasm JIT (see tcg/wasm32.c wasm32_set_tuning). */
-const JIT_THRESHOLD = 800;
-const JIT_CAP = 30000;
+const JIT_THRESHOLD = 200;  // transitions run mostly interpreted above this; 200 ~20% faster tap->frame
+const JIT_CAP = 40000;      // a lower threshold compiles more TBs; give the live cap headroom
 
 function loadClassicScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
