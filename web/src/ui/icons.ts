@@ -29,7 +29,7 @@ export const ic = {
   refresh: svg(`<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>`),
 };
 
-/** The WebDroid mark (also public/brand.svg). */
+/** The Emuldroid mark (also public/brand.svg). */
 let logoSeq = 0;
 export const logo = (size = 30, id = `wdg${logoSeq++}`) => `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true">
   <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3ee8a0"/><stop offset=".55" stop-color="#38b6ff"/><stop offset="1" stop-color="#8b7bff"/></linearGradient></defs>

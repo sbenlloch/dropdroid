@@ -136,7 +136,7 @@ drain (on the QEMU pthread) → `virtio-keyboard` → guest VT → shell → `vi
 ## ✅ Phase 4 · Product polish + APK inspector — DONE (2026-12-02)
 
 Interface/branding/readability pass on the product (verified in Chrome):
-- **Branding**: WebDroid robot mark (`web/public/brand.svg`) as logo + favicon,
+- **Branding**: Emuldroid robot mark (`web/public/brand.svg`) as logo + favicon,
   gradient wordmark, tagline, engine tag; page title/description/theme-color.
 - **Readability** (the console text was tiny): a **Screen-size zoom** control
   (60–200%) enlarges the guest — the real ARM64 kernel console is now legible;

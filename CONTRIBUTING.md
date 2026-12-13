@@ -1,6 +1,6 @@
-# Contributing to WebDroid
+# Contributing to Emuldroid
 
-Thanks for your interest. WebDroid is a research project that stitches together QEMU,
+Thanks for your interest. Emuldroid is a research project that stitches together QEMU,
 an ARM Android image and a static web frontend. This guide covers how it is built,
 tested and how changes are expected to land.
 

@@ -2,7 +2,7 @@
 
 ## Overview
 
-WebDroid is two layers served as one static bundle:
+Emuldroid is two layers served as one static bundle:
 
 1. **Frontend** (TypeScript + Vite) — the product: device dropdown, skin/bezel,
    orientation, APK drop zone, boot console.

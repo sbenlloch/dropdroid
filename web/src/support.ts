@@ -18,7 +18,7 @@ export function assessSupport(env: Environment): Support {
         blocking.push("This page is not cross-origin isolated (COOP/COEP headers missing), so the emulator's threads cannot start.");
     }
     if (env.mobile) {
-        blocking.push("WebDroid needs a desktop browser (Chrome, Edge or Firefox): phones and tablets do not have enough memory.");
+        blocking.push("Emuldroid needs a desktop browser (Chrome, Edge or Firefox): phones and tablets do not have enough memory.");
     }
     if (env.memoryGb !== undefined && env.memoryGb < 4) {
         warnings.push("Your browser reports less than 4 GB of memory; the emulator may run out of it.");

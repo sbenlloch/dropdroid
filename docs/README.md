@@ -1,6 +1,6 @@
 # Documentation
 
-Design notes and findings for WebDroid, roughly in the order the project was built.
+Design notes and findings for Emuldroid, roughly in the order the project was built.
 Start with the [root README](../README.md) for the overview.
 
 | Doc | What it covers |

@@ -1,6 +1,6 @@
 <div align="center">
 
-# WebDroid
+# Emuldroid
 
 **Run real ARM Android apps in a browser tab — no install, no backend, no account.**
 
@@ -13,7 +13,7 @@
 
 </div>
 
-WebDroid is a **100% static web app** — all compute runs in the browser — that boots a
+Emuldroid is a **100% static web app** — all compute runs in the browser — that boots a
 real **ARM (AArch64) Android** inside a chosen device frame and lets you **drop an APK
 and run it for real**. The emulator is **QEMU compiled to WebAssembly**; the guest is a
 real ARM Android image, so ARM apps run **natively, without any x86 translation layer**.
@@ -26,7 +26,7 @@ close it and everything is gone.
 An APK is not a self-contained program: it is Dalvik/ART bytecode that needs the **whole
 Android framework** (ART, `system_server`, SurfaceFlinger, Binder) plus native ARM
 libraries. "Run just the APK" is impossible — to run it for real you must boot a real
-Android. WebDroid does exactly that, in the browser, and makes it *feel* like dropping an
+Android. Emuldroid does exactly that, in the browser, and makes it *feel* like dropping an
 app onto a phone.
 
 The trick that makes it usable is **instant-on**: instead of a ~30-minute cold boot under
@@ -61,7 +61,7 @@ measurements in [`docs/07-status.md`](docs/07-status.md).
 | Interacting with an already-open app | sluggish (tap→frame ~seconds) |
 
 Full-system emulation in WebAssembly runs several times slower than native, and the UI is
-drawn by the CPU (SwiftShader). WebDroid is a **research preview**: pre-loaded apps feel
+drawn by the CPU (SwiftShader). Emuldroid is a **research preview**: pre-loaded apps feel
 instant; a freshly dropped APK takes real time the first time it draws. See
 [Honest limits](#honest-limits).
 
@@ -139,7 +139,7 @@ Each module has its own README with the details.
 Original code (frontend, scripts, guest overlay, docs) is **MIT** — see
 [`LICENSE`](LICENSE). The emulator is a fork of **QEMU (GPLv2)**; those changes are GPLv2
 and kept as patches under `engine/patches/`. Android guest components are Apache 2.0 /
-GPLv2 (kernel). WebDroid never bundles proprietary components (GMS, `libhoudini`). Full
+GPLv2 (kernel). Emuldroid never bundles proprietary components (GMS, `libhoudini`). Full
 breakdown and obligations in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).

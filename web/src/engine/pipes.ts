@@ -5,7 +5,7 @@
  *   out: guest -> page (we poll it),  in: page -> guest (QEMU polls it every 20 ms).
  * Header layout (u32 words): magic, out_size, out_head, out_dropped,
  *                            in_size, in_head, in_tail, out_ptr, in_ptr, pad[7]
- * Channels used by WebDroid: 0 = logcat (/dev/hvc0), 1 = root shell (/dev/hvc1).
+ * Channels used by Emuldroid: 0 = logcat (/dev/hvc0), 1 = root shell (/dev/hvc1).
  */
 const MAGIC = 0x57445031; // "WDP1"
 const WORDS = 16;

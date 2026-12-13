@@ -1,6 +1,6 @@
 # `engine/` — the WebAssembly emulator
 
-WebDroid's emulator is a **fork of [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm)**
+Emuldroid's emulator is a **fork of [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm)**
 (QEMU → WebAssembly, **GPLv2**). The upstream source is large and is *not* vendored
 here; it is cloned into `.build/qemu-wasm` (git-ignored) at build time. What lives in
 this directory is **our changes to QEMU, as readable patches** — the GPLv2-compliant way
