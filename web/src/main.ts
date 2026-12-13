@@ -300,6 +300,8 @@ deviceSel.addEventListener("change", () => {
 engine.onProgress = (t) => frame.showOverlay(t);
 // The screen is shown once the guest painted AND (instant-on) the saved RAM is in.
 let painted = false, restored = false, bootT0 = 0;
+// Boot-progress interval, module-scoped so power-off can stop it.
+let bootTimer = 0;
 function maybeReveal(): void {
   if (!painted || !restored) return;
   frame.hideOverlay();
@@ -337,7 +339,7 @@ async function boot(): Promise<void> {
   frame.showOverlay("Starting…", 1);
   setStatus(`Powering on ${profile.name}…`, "busy", 1);
   bootT0 = performance.now();
-  let timer = 0;
+  if (bootTimer) clearInterval(bootTimer);
   try {
     frame.setOrientation("portrait");
     if (qemu) {
@@ -346,7 +348,7 @@ async function boot(): Promise<void> {
       deviceSel.disabled = true;
       if (qemu.guest === "android") {
         const t0 = performance.now();
-        timer = window.setInterval(() => {
+        bootTimer = window.setInterval(() => {
           const secs = Math.round((performance.now() - t0) / 1000);
           const rs = qemu.restoring ? qemu.restoreStats() : null;
           if (!restored && (!qemu.restoring || (rs && rs[1] > 0 && rs[0] >= rs[1]))) {
@@ -376,11 +378,13 @@ async function boot(): Promise<void> {
     if (sharedApk) setTimeout(() => void installShared(sharedApk), 3000);
     bootBtn.innerHTML = `<span class="live-dot"></span><span>Running</span>`;
     bootBtn.className = "btn btn--running";
+    // Re-enable so the Running button can power the device off (frees the ~4 GB).
+    bootBtn.disabled = false;
     $("meters").hidden = !qemu;
     if (!qemu || qemu.guest !== "android") { restored = true; maybeReveal(); }
     if (!qemu) { frame.hideOverlay(); bootBtn.disabled = false; }
   } catch (e) {
-    if (timer) clearInterval(timer);
+    if (bootTimer) { clearInterval(bootTimer); bootTimer = 0; }
     const msg = (e as Error).message || "";
     // A fresh reload while a guest was running can fail because the previous
     // ~4 GB WebAssembly.Memory has not been released yet. Give the browser a
@@ -401,23 +405,28 @@ async function boot(): Promise<void> {
     bootBtn.disabled = false;
   }
 }
+const POWERED_OFF_KEY = "wd-powered-off";
 function powerOff(): void {
   if (!booted) return;
+  if (bootTimer) { clearInterval(bootTimer); bootTimer = 0; }
+  // Stop the guest CPU, timers and pipes right away.
   try { engine.dispose(); } catch { /* ignore */ }
   booted = false;
-  bootRetried = false;
-  (window as any).Module = undefined;
-  frame.showOverlay("Powered off");
-  setStatus("Powered off — memory released. Press Power on to restore.", "idle");
-  bootBtn.disabled = false;
-  bootBtn.innerHTML = `${ic.power}<span>Power on</span>`;
-  bootBtn.className = "btn btn--primary";
-  $("meters").hidden = true;
+  shellCh = null;
+  // The engine's ~4 GB WebAssembly.Memory cannot be reclaimed in-page (emscripten
+  // has no mid-run teardown; it stays pinned and a second boot would stack another
+  // ~4 GB). A document reload is the only reliable way to give it back to the OS,
+  // so power-off reloads and a flag restores the powered-off studio view.
+  try { sessionStorage.setItem(POWERED_OFF_KEY, "1"); } catch { /* ignore */ }
+  setStatus("Powering off — freeing memory…", "busy");
+  frame.showOverlay("Freeing memory…");
+  bootBtn.disabled = true;
+  location.reload();
 }
 
 bootBtn.addEventListener("click", () => (booted ? powerOff() : boot()));
-// Free the ~4 GB engine memory when the tab is hidden/closed/reloaded, so the
-// next load can allocate it again instead of failing with "could not allocate".
+// On close/reload the browser tears the page down and frees the engine memory;
+// dispose() just stops the guest cleanly first.
 window.addEventListener("pagehide", () => { try { engine.dispose(); } catch { /* ignore */ } });
 welcome.querySelector("#welcomeBoot")!.addEventListener("click", boot);
 for (const id of ["ctaTop", "ctaNav"]) $(id).addEventListener("click", (e) => {
@@ -703,3 +712,12 @@ if (support.blocking.length) {
   setStatus(`${support.warnings[0]} You can still try.`, "idle");
 }
 if (qs.has("autoboot") && !support.blocking.length) void boot();
+
+// Came back from a power-off reload: override the init status to show the studio
+// powered off, memory freed. Done last so it wins over the "Ready" message above.
+if (sessionStorage.getItem(POWERED_OFF_KEY)) {
+  try { sessionStorage.removeItem(POWERED_OFF_KEY); } catch { /* ignore */ }
+  frame.showOverlay("Powered off");
+  setStatus("Powered off — memory released. Press Power on to restore.", "idle");
+  $("studio").scrollIntoView({ block: "start" });
+}

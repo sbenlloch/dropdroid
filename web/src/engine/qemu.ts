@@ -127,6 +127,9 @@ export class QemuEngine implements GuestEngine {
 
   async boot(profile: DeviceProfile, canvas: HTMLCanvasElement, log: LogFn): Promise<void> {
     this.canvas = canvas;
+    // A previous power-off disposed this instance; re-arm it so this boot's
+    // memory is released again on the next power-off/page-hide.
+    this.disposed = false;
 
     const Module: any = ((window as any).Module = (window as any).Module || {});
     Module.locateFile = (p: string) => ENGINE_BASE + p;
@@ -255,6 +258,9 @@ export class QemuEngine implements GuestEngine {
     if (!this.module) return null;
     const p = new WdPipe(this.module, chan, onData);
     p.start();
+    // The poll timer pins the shared wasm Module; stop it on dispose or it
+    // keeps the whole ~4 GB heap reachable after power-off.
+    this.cleanup.push(() => p.stop());
     return p;
   }
 
@@ -460,6 +466,8 @@ export class QemuEngine implements GuestEngine {
     ch.pipe = p;
     if (this.hasDataPort) ch.dataPipe = new WdPipe(this.module, 2, () => {});
     p.start(30);
+    // Stop both shell pipes on dispose so their timers release the Module.
+    this.cleanup.push(() => { p.stop(); ch.dataPipe?.stop(); });
     this.shell = ch;
     return ch;
   }
@@ -519,14 +527,17 @@ export class QemuEngine implements GuestEngine {
   private disposed = false;
 
   /**
-   * Release everything, above all the ~4 GB WebAssembly.Memory. Emscripten keeps
-   * that memory alive through the pthread workers (each holds the shared buffer)
-   * and the global `Module`; nulling our own reference is not enough. So we
-   * terminate every engine worker (PThread.terminateAllThreads kills the proxied
-   * main loop and the vCPU threads) and drop the global, letting the browser
-   * reclaim the buffer. Safe to call more than once; used on power-off and on
-   * page hide so a reload starts with the memory free instead of failing to
-   * allocate.
+   * Best-effort stop: halt the render loop, input, pipes and the proxied QEMU
+   * threads, and drop our references to the Module.
+   *
+   * NOTE: this does NOT by itself reclaim the ~4 GB WebAssembly.Memory. The
+   * emscripten runtime has no clean mid-run teardown — the shared buffer stays
+   * pinned (measureUserAgentSpecificMemory shows it attributed to the window even
+   * after terminateAllThreads and dropping Module), and a second boot stacks
+   * another ~4 GB on top. The only reliable way to free it is a document reload,
+   * which the UI does on power-off (see main.ts powerOff). This method still runs
+   * so the guest CPU and timers stop immediately before that reload, and so
+   * page-hide stops the engine cleanly. Safe to call more than once.
    */
   dispose(): void {
     if (this.disposed) return;
