@@ -33,6 +33,7 @@ web/public/images/**/*.iso
 # Prebuilt engine drop in the frontend is huge (built via scripts/, not committed)
 web/public/engine/
 
-# User-dropped APKs for testing (not source)
-apks/
+# User-dropped APKs for testing (not source) — keep only the folder's README
+apks/*
+!apks/README.md
 __pycache__/

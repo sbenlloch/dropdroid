@@ -112,14 +112,16 @@ guest and the install path; it does not measure browser speed.
 
 ## Repository layout
 
+Each module has its own README with the details.
+
 | Path | What |
 |---|---|
-| `web/` | Static frontend (Vite + TypeScript) — the product UI and the engine bridge. |
-| `engine/` | Fork of [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm) as a submodule, with our changes as readable patches in `engine/patches/`. |
-| `guest/` | Android guest overlay: kernel config, the `wd-*` helpers, init rules, build-time patches. |
-| `scripts/` | Build the WASM engine, build/snapshot the Android image, the native test harness. |
-| `docs/` | Feasibility, architecture, engine build, image, status and findings. |
-| `apks/` | Local test APKs (git-ignored). |
+| [`web/`](web/) | Static frontend (Vite + TypeScript) — the product UI and the engine bridge. |
+| [`engine/`](engine/) | Our changes to the [`ktock/qemu-wasm`](https://github.com/ktock/qemu-wasm) fork, kept as readable GPLv2 patches in `engine/patches/`. |
+| [`guest/`](guest/) | Android guest overlay: kernel config, the `wd-*` helpers, init rules, native sinks. |
+| [`scripts/`](scripts/) | Build the WASM engine, build/snapshot the Android image, the native test harness. |
+| [`docs/`](docs/) | Feasibility, architecture, engine build, image, status and findings. |
+| [`apks/`](apks/) | Local test APKs (git-ignored). |
 
 ## Roadmap
 
