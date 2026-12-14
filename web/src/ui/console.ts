@@ -1,5 +1,5 @@
 /**
- * Scrollable log/terminal panel. Emuldroid shows three of them next to the phone:
+ * Scrollable log/terminal panel. Dropdroid shows three of them next to the phone:
  * "Kernel · QEMU" (serial console), "Logcat" (filterable) and "ADB shell"
  * (interactive, root). Each panel scrolls on its own and keeps a bounded tail,
  * so a boot that prints tens of thousands of lines never grows the page.

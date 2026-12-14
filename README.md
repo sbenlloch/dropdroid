@@ -1,6 +1,6 @@
 <div align="center">
 
-# Emuldroid
+# Dropdroid
 
 **Run real ARM Android apps in a browser tab — no install, no backend, no account.**
 
@@ -11,9 +11,13 @@
 [![Frontend](https://img.shields.io/badge/frontend-TypeScript%20%2B%20Vite-3178c6.svg)](web/)
 [![Status](https://img.shields.io/badge/status-research%20preview-orange.svg)](#honest-limits)
 
+<br/>
+
+<img src="docs/images/dropdroid-hero.jpg" alt="Dropdroid — a real ARM Android phone running in a browser tab" width="880" />
+
 </div>
 
-Emuldroid is a **100% static web app** — all compute runs in the browser — that boots a
+Dropdroid is a **100% static web app** — all compute runs in the browser — that boots a
 real **ARM (AArch64) Android** inside a chosen device frame and lets you **drop an APK
 and run it for real**. The emulator is **QEMU compiled to WebAssembly**; the guest is a
 real ARM Android image, so ARM apps run **natively, without any x86 translation layer**.
@@ -21,12 +25,20 @@ real ARM Android image, so ARM apps run **natively, without any x86 translation 
 There is no server. The emulator, the Android system and your APK all live in the tab —
 close it and everything is gone.
 
+> **🎯 Goal** — make running a real Android app as simple as opening a web page: drag in an
+> APK, watch it run, share a link. Zero install, zero backend, nothing uploaded.
+>
+> **🚧 What it is *not*** — a fast daily-driver emulator, or a way to run Google Play /
+> GMS apps and games. It is a **research preview**: full-system emulation in a tab is many
+> times slower than a phone and the first render of a new app takes minutes. Read the
+> [honest limits](#honest-limits) before you expect a smartphone.
+
 ## Why this is hard (the honest version)
 
 An APK is not a self-contained program: it is Dalvik/ART bytecode that needs the **whole
 Android framework** (ART, `system_server`, SurfaceFlinger, Binder) plus native ARM
 libraries. "Run just the APK" is impossible — to run it for real you must boot a real
-Android. Emuldroid does exactly that, in the browser, and makes it *feel* like dropping an
+Android. Dropdroid does exactly that, in the browser, and makes it *feel* like dropping an
 app onto a phone.
 
 The trick that makes it usable is **instant-on**: instead of a ~30-minute cold boot under
@@ -51,6 +63,11 @@ Full design in [`docs/01-architecture.md`](docs/01-architecture.md); the researc
 the approach in [`docs/00-feasibility.md`](docs/00-feasibility.md); current state and
 measurements in [`docs/07-status.md`](docs/07-status.md).
 
+<div align="center">
+<img src="docs/images/dropdroid-studio.jpg" alt="The Dropdroid studio: a device frame with controls, an APK drop zone, and logcat / shell / kernel panes" width="880" />
+<br/><sub>The studio — pick a device, drop an APK, and watch logcat, a root shell and the kernel console next to the phone.</sub>
+</div>
+
 ## Measured speed (desktop Chrome)
 
 | What | Time |
@@ -61,7 +78,7 @@ measurements in [`docs/07-status.md`](docs/07-status.md).
 | Interacting with an already-open app | sluggish (tap→frame ~seconds) |
 
 Full-system emulation in WebAssembly runs several times slower than native, and the UI is
-drawn by the CPU (SwiftShader). Emuldroid is a **research preview**: pre-loaded apps feel
+drawn by the CPU (SwiftShader). Dropdroid is a **research preview**: pre-loaded apps feel
 instant; a freshly dropped APK takes real time the first time it draws. See
 [Honest limits](#honest-limits).
 
@@ -139,7 +156,7 @@ Each module has its own README with the details.
 Original code (frontend, scripts, guest overlay, docs) is **MIT** — see
 [`LICENSE`](LICENSE). The emulator is a fork of **QEMU (GPLv2)**; those changes are GPLv2
 and kept as patches under `engine/patches/`. Android guest components are Apache 2.0 /
-GPLv2 (kernel). Emuldroid never bundles proprietary components (GMS, `libhoudini`). Full
+GPLv2 (kernel). Dropdroid never bundles proprietary components (GMS, `libhoudini`). Full
 breakdown and obligations in [`THIRD_PARTY.md`](THIRD_PARTY.md).
 
 Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md).

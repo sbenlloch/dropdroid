@@ -1,4 +1,4 @@
-/* Emuldroid — app-first layout: the phone owns the viewport, tools live in a dock.
+/* Dropdroid — app-first layout: the phone owns the viewport, tools live in a dock.
    System fonts only (no network fetch before the emulator can start). */
 :root {
   --bg: #06080d;

@@ -1,6 +1,6 @@
 # Third-party components & licensing
 
-Emuldroid is an integration project. The original code here (MIT, see `LICENSE`)
+Dropdroid is an integration project. The original code here (MIT, see `LICENSE`)
 is the **web frontend, build scripts and documentation**. Everything that does
 the actual emulation and the Android runtime comes from third parties under
 their own licenses. This file tracks them and the obligations they carry.
@@ -49,4 +49,4 @@ their own licenses. This file tracks them and the obligations they carry.
 | Emulator (QEMU-WASM) | ktock/qemu-wasm → upstream QEMU     | GPLv2          |
 | Android guest        | AOSP GSI / AOSP                     | Apache 2.0 + GPLv2 (kernel) |
 | Frontend tooling     | Vite / TypeScript / deps            | MIT / BSD / ISC |
-| Emuldroid frontend    | this repo                           | MIT            |
+| Dropdroid frontend    | this repo                           | MIT            |

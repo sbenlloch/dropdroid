@@ -34,8 +34,8 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 
 const app = $("app");
 app.innerHTML = `<nav class="sitenav">
-  <a class="brand" href="#top" aria-label="Emuldroid">${logo(30)}
-    <span class="brand__word">Emuldroid</span><span class="brand__tag">${isReal ? "Preview" : "Demo"}</span></a>
+  <a class="brand" href="#top" aria-label="Dropdroid">${logo(30)}
+    <span class="brand__word">Dropdroid</span><span class="brand__tag">${isReal ? "Preview" : "Demo"}</span></a>
   <div class="sitenav__links">
     <a href="#how">How it works</a>
     <a href="#apps">Apps</a><a href="#features">Features</a><a href="#limits">Limits</a>
@@ -50,7 +50,7 @@ app.innerHTML = `<nav class="sitenav">
     <div class="hero__copy">
       <span class="eyebrow">${ic.bolt} Instant-on · ARM64 · WebAssembly</span>
       <h1>Real Android apps.<br/><span class="grad">Right in the browser.</span></h1>
-      <p class="lead">Emuldroid runs a genuine ARM64 Android 12 entirely on your device — no install, no server,
+      <p class="lead">Dropdroid runs a genuine ARM64 Android 12 entirely on your device — no install, no server,
         no account. A running phone is restored in seconds from static files; drop an APK and it installs for real.</p>
       <div class="cta">
         <a class="btn btn--primary btn--lg" href="#studio" id="ctaTop">${ic.power}<span>Launch the emulator</span></a>
@@ -63,7 +63,7 @@ app.innerHTML = `<nav class="sitenav">
       </ul>
     </div>
     <div class="hero__visual" aria-hidden="true">
-      <div class="hero__phone"><div class="bootlogo">${logo(84)}<b>Emuldroid</b><span>Android, instantly.</span><i class="bootlogo__bar"><i></i></i></div></div>
+      <div class="hero__phone"><div class="bootlogo">${logo(84)}<b>Dropdroid</b><span>Android, instantly.</span><i class="bootlogo__bar"><i></i></i></div></div>
     </div>
   </section>
   <a class="scrollcue" href="#studio" aria-label="Go to the emulator"><span>Open the emulator</span>${ic.down}</a>
@@ -166,7 +166,7 @@ app.innerHTML = `<nav class="sitenav">
     <div class="how__step"><span>3</span><h3>Drop an APK</h3><p>It's inspected in the page (package, ABIs, SDK), copied into the device and installed by Android's own package manager.</p></div>
   </section>
 
-  <section class="wrap" id="features"><h2 class="section-title">Why Emuldroid</h2></section>
+  <section class="wrap" id="features"><h2 class="section-title">Why Dropdroid</h2></section>
   <section class="wrap features">
     <div class="card"><div class="card__ic">${ic.cpu}</div><h3>ARM-native</h3><p>A real AArch64 CPU is emulated, so ARM <code>.so</code> libraries run as-is — no proprietary x86 translation layer.</p></div>
     <div class="card"><div class="card__ic">${ic.lock}</div><h3>Private by design</h3><p>Static files only. The emulator, the phone and your APKs live in this tab — there is no backend to send them to.</p></div>
@@ -201,7 +201,7 @@ app.innerHTML = `<nav class="sitenav">
   </section>
 
   <footer class="wrap foot">
-    <span class="foot__brand">${logo(22)} <b>Emuldroid</b> — real ARM Android, 100% in your browser.</span>
+    <span class="foot__brand">${logo(22)} <b>Dropdroid</b> — real ARM Android, 100% in your browser.</span>
     <span>Engine: QEMU (GPLv2) compiled to WebAssembly · Android: AOSP (Apache 2.0) · no GMS, no proprietary blobs.</span>
   </footer>
 </main>`;
@@ -501,7 +501,7 @@ async function screenshot(): Promise<void> {
   if (!blob) return setStatus("Nothing on screen yet.", "idle");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `emuldroid-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.png`;
+  a.download = `dropdroid-${new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19)}.png`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   setStatus("Screenshot saved.", "live");

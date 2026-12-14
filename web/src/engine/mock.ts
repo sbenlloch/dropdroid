@@ -93,7 +93,7 @@ export class MockEngine implements GuestEngine {
     ctx.fillStyle = this.profile.accent;
     ctx.font = `bold ${Math.round(w * 0.11)}px system-ui, sans-serif`;
     ctx.textAlign = "center";
-    ctx.fillText("Emuldroid", w / 2, h * 0.44);
+    ctx.fillText("Dropdroid", w / 2, h * 0.44);
     ctx.fillStyle = "#5b6472";
     ctx.font = `${Math.round(w * 0.028)}px ui-monospace, monospace`;
     ctx.fillText(line.slice(0, 64), w / 2, h * 0.52);

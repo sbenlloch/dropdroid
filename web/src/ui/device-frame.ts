@@ -51,7 +51,7 @@ export class DeviceFrame {
     // branded boot screen: what every visitor sees while the phone comes up
     const mark = document.createElement("div");
     mark.className = "bootlogo";
-    mark.innerHTML = `${logo(76)}<b>Emuldroid</b><span>Android, instantly.</span>`;
+    mark.innerHTML = `${logo(76)}<b>Dropdroid</b><span>Android, instantly.</span>`;
     this.overlayText = document.createElement("div");
     this.overlayText.className = "frame-overlay__text";
     const bar = document.createElement("div");

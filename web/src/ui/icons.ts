@@ -29,12 +29,11 @@ export const ic = {
   refresh: svg(`<path d="M20 11a8 8 0 10-2.3 5.7"/><path d="M20 4v7h-7"/>`),
 };
 
-/** The Emuldroid mark (also public/brand.svg). */
+/** The Dropdroid mark (also public/brand.svg). */
 let logoSeq = 0;
 export const logo = (size = 30, id = `wdg${logoSeq++}`) => `<svg class="logo" width="${size}" height="${size}" viewBox="0 0 48 48" aria-hidden="true">
   <defs><linearGradient id="${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3ee8a0"/><stop offset=".55" stop-color="#38b6ff"/><stop offset="1" stop-color="#8b7bff"/></linearGradient></defs>
   <rect width="48" height="48" rx="13" fill="url(#${id})"/>
-  <rect x="14" y="8" width="20" height="32" rx="5" fill="#0a0f1a"/>
-  <path d="M21.2 18.2v11.6l9.3-5.8z" fill="url(#${id})"/>
-  <rect x="21" y="35.2" width="6" height="1.8" rx=".9" fill="#2a3448"/>
+  <path d="M24 7C24 7 34 19 34 29C34 34.52 29.52 39 24 39C18.48 39 14 34.52 14 29C14 19 24 7 24 7Z" fill="#0a0f1a"/>
+  <path d="M21 24L21 34L29 29Z" fill="url(#${id})"/>
 </svg>`;
