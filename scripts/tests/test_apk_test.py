@@ -8,6 +8,12 @@ _SPEC = importlib.util.spec_from_file_location("apk_test", _PATH)
 apk_test = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(apk_test)
 
+try:
+    import PIL  # noqa: F401  Pillow: an optional dev dependency for the image tests.
+    _HAS_PIL = True
+except ImportError:
+    _HAS_PIL = False
+
 
 class PackageFromPathTest(unittest.TestCase):
     def test_reads_package_from_data_app_dir(self):
@@ -49,6 +55,7 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(apk_test.geometry(text), (540, 1212, 211))
 
 
+@unittest.skipUnless(_HAS_PIL, "Pillow not installed")
 class BlankScreenTest(unittest.TestCase):
     def frame(self, content):
         from PIL import Image, ImageDraw
@@ -67,6 +74,7 @@ class BlankScreenTest(unittest.TestCase):
         self.assertFalse(apk_test.is_blank(self.frame(content=True)))
 
 
+@unittest.skipUnless(_HAS_PIL, "Pillow not installed")
 class ChannelOrderTest(unittest.TestCase):
     def test_swaps_red_and_blue_of_rgba_framebuffer(self):
         from PIL import Image

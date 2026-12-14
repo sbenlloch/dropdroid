@@ -23,6 +23,9 @@ jobs:
       - run: npm ci || npm install
       - run: npx tsc --noEmit
       - run: node --test tests/*.test.ts
+      - name: install python test deps
+        working-directory: .
+        run: python3 -m pip install --quiet pillow
       - name: harness unit tests
         working-directory: .
         run: python3 -m unittest discover -s scripts/tests
